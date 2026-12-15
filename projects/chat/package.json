@@ -1,0 +1,14 @@
+{
+  "name": "@gtalk/chat-angular",
+  "version": "0.1.0",
+  "description": "Embeddable RTL organization chat for Angular 14",
+  "license": "SEE LICENSE IN NOTICE.md",
+  "sideEffects": false,
+  "peerDependencies": {
+    "@angular/common": "^14.0.0",
+    "@angular/core": "^14.0.0",
+    "@angular/forms": "^14.0.0",
+    "rxjs": "^6.5.3 || ^7.4.0"
+  },
+  "dependencies": { "tslib": "^2.3.0" }
+}

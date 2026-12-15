@@ -1,0 +1,30 @@
+<div class="shell" dir="rtl" lang="fa" [class.dark]="theme === 'dark' || (theme === 'system' && systemDark)" [ngStyle]="background">
+  <div class="page">
+    <div class="workspace" [attr.data-info-open]="details" [attr.data-chat-open]="!!view.room">
+      <ng-container *ngIf="view.session as session; else status">
+        <ng-container *ngFor="let current of [session]">
+          <aside gtSidebar class="sidebar" [session]="current" [active]="view.room" aria-label="گفت‌وگوها"></aside>
+          <ng-container *ngIf="view.room as selected; else idle">
+            <section gtThread class="thread" *ngFor="let room of [selected]" [room]="room" [session]="current"
+              (showDetails)="details=!details" (callRequest)="callRequest.emit($event)"></section>
+            <aside gtDetails class="detailsSlot" *ngIf="details" [room]="selected" (close)="details=false"></aside>
+          </ng-container>
+          <ng-template #idle>
+            <section class="thread"><div class="threadBody idleBody"><div class="idleNotice">
+              <i gtIcon="chats-circle"></i><p>برای شروع، یک گفت‌وگو را انتخاب کنید.</p>
+            </div></div></section>
+          </ng-template>
+        </ng-container>
+      </ng-container>
+      <ng-template #status>
+        <section class="state" role="status">
+          <div class="threadEmpty"><i [gtIcon]="view.connection==='offline' ? 'wifi-slash' : 'chats-circle'"></i>
+            {{view.connection==='offline' ? 'سرویس گفت‌وگو در دسترس نیست.' : view.connection==='loading' ? 'در حال دریافت گفت‌وگوها…' : 'نشست گفت‌وگو فعال نیست.'}}
+            <button class="primary" *ngIf="view.connection==='offline'" (click)="retry.emit()">تلاش دوباره</button>
+          </div>
+        </section>
+      </ng-template>
+      <div *ngIf="toast" class="toast" role="status">{{toast}}</div>
+    </div>
+  </div>
+</div>

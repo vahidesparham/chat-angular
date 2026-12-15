@@ -1,0 +1,39 @@
+.shell {
+    --ui-canvas: #fff;
+    --ui-surface: #fff;
+    --ui-surface-raised: #fff;
+    --ui-soft: #f7f9fc;
+    --ui-surface-hover: #f0f4fb;
+    --ui-text: #29354a;
+    --ui-text-strong: #222b3d;
+    --ui-muted: #626f82;
+    --ui-disabled-text: #8793a6;
+    --ui-border: #e1e6ee;
+    --ui-primary: #2760df;
+    --ui-primary-soft: #edf3ff;
+    --ui-primary-solid: var(--ui-primary);
+    --ui-success: #22715b;
+    --ui-danger: #b33c43;
+    --ui-danger-solid: var(--ui-danger);
+    --ui-on-danger: #fff;
+    --ui-shadow-popover: 0 12px 32px #26345124;
+}
+.dark {
+    --ui-canvas: #101722;
+    --ui-surface: #172131;
+    --ui-surface-raised: #1e2b3d;
+    --ui-soft: #1b2738;
+    --ui-surface-hover: #25354b;
+    --ui-text: #e0e7f2;
+    --ui-text-strong: #f3f6fc;
+    --ui-muted: #a6b3c6;
+    --ui-disabled-text: #7e8da4;
+    --ui-border: #314057;
+    --ui-primary: #90b3ff;
+    --ui-primary-soft: #243959;
+    --ui-primary-solid: #3568d0;
+    --ui-success: #83d6b5;
+    --ui-danger: #ff9da7;
+    --ui-danger-solid: #b54050;
+    --ui-shadow-popover: 0 16px 40px #0006;
+}

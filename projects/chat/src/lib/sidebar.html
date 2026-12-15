@@ -1,0 +1,82 @@
+<div class="sidebarTop">
+  <div class="contextMenu presenceMenu" (gtDismiss)="menu==='presence' && (menu=undefined)">
+    <button class="iconButton" title="وضعیت حضور شما" aria-label="وضعیت حضور شما" [attr.aria-expanded]="menu==='presence'"
+      (click)="menu=menu==='presence' ? undefined : 'presence'"><span [gtAvatar]="session.self" [self]="true" class="selfAvatar"></span></button>
+    <div *ngIf="menu==='presence'" class="menuItems">
+      <button *ngFor="let p of statuses" (click)="chat.setPresence(p);menu=undefined">
+        <span class="presenceSwatch" [attr.data-presence]="p"></span>{{labels[p]}}<i gtIcon="check" *ngIf="session.self.presence===p"></i>
+      </button>
+    </div>
+  </div>
+  <div class="searchField"><i gtIcon="magnifying-glass"></i>
+    <input placeholder="جست‌وجو" aria-label="جست‌وجو در گفت‌وگوها و مخاطبان" autocomplete="off" maxlength="80" [(ngModel)]="query">
+    <button *ngIf="query" aria-label="پاک کردن جست‌وجو" (click)="query=''"><i gtIcon="x"></i></button>
+  </div>
+</div>
+<div class="chatTabs" role="tablist" aria-label="دسته‌بندی گفت‌وگوها">
+  <button *ngFor="let item of tabs" role="tab" [attr.aria-selected]="tab===item[0]" (click)="tab=item[0];query='';list.scrollTop=0">
+    {{item[1]}}<span *ngIf="item[0]==='unread' && chat.view.unread"><bdi>{{fa(chat.view.unread)}}</bdi></span>
+  </button>
+</div>
+<div class="chatList" #list (scroll)="context=undefined">
+  <ng-container *ngIf="rooms as visible">
+    <button *ngFor="let r of visible;trackBy:keyFor" class="chatItem" [class.selectedChat]="active===r" [attr.aria-current]="active===r"
+      (click)="!context && chat.openConversation(r.id)" (gtContext)="showMenu($event,r)" aria-haspopup="menu">
+      <span [gtAvatar]="r" [saved]="r.kind==='saved'"></span>
+      <span class="chatItemContent">
+        <span class="chatItemTop">
+          <i *ngIf="r.kind==='group' || r.kind==='channel'" [gtIcon]="r.kind==='group' ? 'users' : 'megaphone'"></i>
+          <strong><bdi>{{r.name}}</bdi></strong>
+          <i gtIcon="bell-slash" *ngIf="r.muted"></i>
+          <span class="chatTime" *ngIf="last(r) as m"><span class="messageReceipt" *ngIf="m.sender===session.self.id && r.kind!=='saved'">
+            <i [gtIcon]="m.read?'checks':'check'"></i></span>{{stamp(m.sentAt)}}</span>
+        </span>
+        <span class="chatItemBottom">
+          <span class="chatPreview">
+            <ng-container *ngIf="r.typing; else normal">{{r.typing}} در حال نوشتن است…</ng-container>
+            <ng-template #normal>
+              <ng-container *ngIf="chat.draft(r).text && active!==r;else latest"><b class="draftLabel">پیش‌نویس‌ </b>{{chat.draft(r).text}}</ng-container>
+              <ng-template #latest><ng-container *ngIf="last(r) as m">{{m.sender===session.self.id && r.kind!=='saved'?'شما: ':r.kind==='group' ? chat.name(m.sender)+'‌: ':''}}</ng-container><gt-text [links]="false" [text]="preview(r)"></gt-text></ng-template>
+            </ng-template>
+          </span>
+          <span class="unreadBadge" [class.mutedBadge]="r.muted" *ngIf="r.unread"><bdi>{{fa(r.unread)}}</bdi></span>
+        </span>
+      </span>
+    </button>
+    <ng-container *ngIf="matchingPeople as people">
+      <h3 class="sidebarSearchHeading" *ngIf="people.length">مخاطبان</h3>
+      <button *ngFor="let p of people; trackBy:keyFor" class="choice" (click)="chat.openContact(p.id);query=''">
+        <span [gtAvatar]="p" class="avatar_sm"></span>{{p.name}}
+      </button>
+      <div class="listEmpty" *ngIf="!visible.length && !people.length" role="status"><i gtIcon="chats-circle"></i>{{query ? 'نتیجه‌ای پیدا نشد.' : tab==='unread' ? 'همهٔ پیام‌ها را خوانده‌اید.' : 'گفت‌وگویی در این بخش نیست.'}}</div>
+    </ng-container>
+  </ng-container>
+</div>
+<div class="composeControl" (gtDismiss)="menu==='compose' && (menu=undefined)">
+  <button class="iconButton composeNew" aria-label="گفت‌وگوی جدید" title="گفت‌وگوی جدید"
+    (click)="session.capabilities?.createRooms ? menu=(menu==='compose'?undefined:'compose') : compose(modes[0])"><i gtIcon="pencil-simple"></i></button>
+  <div *ngIf="menu==='compose'" class="menuItems composeMenu">
+    <button *ngFor="let mode of modes" (click)="compose(mode)"><i [gtIcon]="mode[2]"></i>{{mode[1]}}</button>
+  </div>
+</div>
+<div class="messageActions chatRowMenu" role="menu" *ngIf="context as ctx" [gtPosition]="ctx.event" (gtDismiss)="context=undefined">
+  <div class="messageMenuList">
+    <button class="messageMenuItem" role="menuitem" (click)="chat.archive(ctx.room);context=undefined">
+      <i [gtIcon]="ctx.room.archived?'eye':'archive'"></i>{{ctx.room.archived?'بازگرداندن به فهرست':'حذف از فهرست'}}
+    </button>
+  </div>
+</div>
+<div class="dialogLayer" *ngIf="dialog as mode" (click)="dialog=undefined">
+  <section class="dialog" role="dialog" [attr.aria-label]="mode[1]" (click)="$event.stopPropagation()">
+    <header><i [gtIcon]="mode[2]"></i><strong>{{mode[1]}}</strong><button class="iconButton" aria-label="بستن" (click)="dialog=undefined"><i gtIcon="x"></i></button></header>
+    <input *ngIf="mode[0]!=='direct'" class="field" placeholder="نام" [(ngModel)]="roomName" maxlength="80">
+    <input gtFocus class="field" placeholder="جست‌وجوی مخاطب" [(ngModel)]="peopleSearch">
+    <div class="choices">
+      <button *ngFor="let p of contacts" class="choice" (click)="selectContact(p.id)">
+        <span [gtAvatar]="p" class="avatar_sm"></span>{{p.name}}<i *ngIf="selected.has(p.id)" gtIcon="check-circle"></i>
+      </button>
+      <p *ngIf="!contacts.length">مخاطبی پیدا نشد.</p>
+    </div>
+    <footer *ngIf="mode[0]!=='direct'"><button class="primary" [disabled]="!selected.size || !roomName.trim()" (click)="create()">ایجاد</button></footer>
+  </section>
+</div>

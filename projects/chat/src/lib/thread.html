@@ -1,0 +1,149 @@
+<div class="threadTop" #top>
+  <header class="threadHeader" [attr.data-search-open]="searching">
+    <div class="threadHeaderMain" *ngIf="!searching">
+      <button class="iconButton mobileBack" aria-label="بازگشت به گفت‌وگوها" (click)="chat.closeConversation()"><i gtIcon="arrow-right"></i></button>
+      <button class="threadIdentity" (click)="showDetails.emit()" [attr.aria-label]="'اطلاعات '+room.name">
+        <span [gtAvatar]="room" [saved]="room.kind==='saved'" class="avatar_sm"></span>
+        <span><strong><bdi>{{room.name}}</bdi></strong><small [class.onlineStatus]="room.presence==='online' || room.typing">{{status(room)}}</small></span>
+      </button>
+      <div class="threadTools">
+        <ng-container *ngIf="calls">
+          <button class="iconButton" title="تماس صوتی" aria-label="تماس صوتی" (click)="callRequest.emit({roomId:room.id,kind:'audio'})"><i gtIcon="phone"></i></button>
+          <button class="iconButton" title="تماس تصویری" aria-label="تماس تصویری" (click)="callRequest.emit({roomId:room.id,kind:'video'})"><i gtIcon="video-camera"></i></button>
+        </ng-container>
+        <button class="iconButton" title="جست‌وجو در این گفتگو" aria-label="جست‌وجو در این گفتگو" (click)="searching=true"><i gtIcon="magnifying-glass"></i></button>
+        <div class="contextMenu" (gtDismiss)="menu=false">
+          <button class="iconButton" aria-label="گزینه‌های گفت‌وگو" [attr.aria-expanded]="menu" (click)="menu=!menu"><i gtIcon="dots-three-vertical"></i></button>
+          <div class="menuItems" *ngIf="menu">
+            <button (click)="menu=false;showDetails.emit()"><i gtIcon="info"></i>اطلاعات گفت‌وگو</button>
+            <button *ngIf="room.kind!=='saved'" (click)="chat.mute(room);menu=false"><i [gtIcon]="room.muted?'bell':'bell-slash'"></i>{{room.muted?'فعال کردن اعلان‌ها':'بی‌صدا کردن'}}</button>
+            <button (click)="chat.archive(room);menu=false"><i gtIcon="archive"></i>{{room.archived?'بازگرداندن به فهرست':'حذف از فهرست'}}</button>
+            <button (click)="chat.closeConversation()"><i gtIcon="x"></i>بستن گفت‌وگو</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="threadSearch" *ngIf="searching">
+      <div class="threadSearchField"><i gtIcon="magnifying-glass"></i><input gtFocus placeholder="جست‌وجو در پیام‌ها" aria-label="جست‌وجو در تاریخچهٔ گفتگو" [(ngModel)]="query"></div>
+      <button class="iconButton" aria-label="بستن جست‌وجو" (click)="searching=false;query=''"><i gtIcon="x"></i></button>
+    </div>
+  </header>
+  <ng-container *ngIf="!searching">
+    <div class="pinnedMessage" *ngIf="pinned as pin">
+      <i gtIcon="push-pin"></i>
+      <button (click)="jump(pin.id)"><strong>پیام سنجاق‌شده</strong><span>{{brief(pin)}}</span></button>
+      <button *ngIf="!room.readOnly" class="iconButton" aria-label="برداشتن سنجاق" (click)="chat.pin(room,pin)"><i gtIcon="x"></i></button>
+    </div>
+  </ng-container>
+</div>
+<div class="threadBody">
+  <div class="messagesScroll" #scroller (scroll)="scroll()" [attr.data-searching]="searching?'':null">
+    <div class="messages" role="log" [attr.aria-label]="'پیام‌های '+room.name">
+      <div class="threadEmpty" *ngIf="!room.messages.length"><i gtIcon="chat-circle"></i>هنوز پیامی در این گفت‌وگو نیست.</div>
+      <ng-container *ngIf="visible as rows">
+        <ng-container *ngFor="let m of rows; index as idx; trackBy:keyFor">
+          <div class="datePill" *ngIf="!idx || day(m.sentAt)!==day(rows[idx-1].sentAt)">{{day(m.sentAt)}}</div>
+          <div class="unreadDivider" *ngIf="m.id===unreadId">پیام‌های خوانده‌نشده</div>
+          <div class="messageRow" [class.outgoing]="m.sender===session.self.id" [class.incoming]="m.sender!==session.self.id"
+            [class.highlighted]="highlighted===m.id" [attr.data-message-id]="m.id" [attr.data-selected]="selecting.has(m.id)"
+            tabindex="0" (keydown.enter)="$event.target===$event.currentTarget && openContext($any($event),m)" (gtContext)="openContext($event,m)"
+            (click)="selecting.size && toggleSelect(m)">
+            <button class="selection" *ngIf="selecting.size" [attr.aria-pressed]="selecting.has(m.id)" aria-label="انتخاب پیام"><i gtIcon="check-circle"></i></button>
+            <ng-container *ngIf="room.kind==='group' && m.sender!==session.self.id">
+              <span class="avatar_sm messageAvatar" *ngIf="chat.person(m.sender) as person" [gtAvatar]="person"></span>
+            </ng-container>
+            <article class="bubble" [attr.data-emoji-size]="!m.attachments?.length && !m.replyTo && !m.forwardedFrom ? emojiCount(m.text) : null"
+              (dblclick)="!selecting.size && react(m,'❤️')">
+              <strong class="author" *ngIf="room.kind==='group' && m.sender!==session.self.id">{{chat.name(m.sender)}}</strong>
+              <div *ngIf="m.forwardedFrom" class="forwardedAuthor"><i gtIcon="arrow-bend-up-left"></i>ارسال‌شده از {{m.forwardedFrom}}</div>
+              <button *ngIf="quote(m.replyTo) as q" class="messageQuote" (click)="jump(q.id)"><strong>{{chat.name(q.sender)}}</strong><span>{{brief(q)}}</span></button>
+              <ng-container *ngFor="let f of m.attachments">
+                <ng-container [ngSwitch]="fileType(f.type)">
+                  <button class="picture" *ngSwitchCase="'image'" (click)="image=f"><img [src]="f.url" [alt]="f.name"></button>
+                  <video *ngSwitchCase="'video'" controls playsinline preload="metadata" [src]="f.url"></video>
+                  <audio *ngSwitchCase="'audio'" controls preload="metadata" [src]="f.url"></audio>
+                  <a *ngSwitchDefault class="doc" [href]="f.url" [download]="f.name">
+                    <i gtIcon="file-text"></i><span><bdi>{{f.name}}</bdi><small>{{size(f.size)}}</small></span><i gtIcon="download-simple"></i>
+                  </a>
+                </ng-container>
+              </ng-container>
+              <p *ngIf="m.text" class="messageText" [class.standaloneEmoji]="!!emojiCount(m.text)" dir="auto"><gt-text [text]="m.text"></gt-text></p>
+              <div class="messageBottom">
+                <button *ngFor="let r of m.reactions | keyvalue" class="reaction" [class.reactionActive]="r.value.includes(session.self.id)"
+                  [title]="names(r.value)" [attr.aria-label]="r.key+' '+names(r.value)" (click)="react(m,r.key)">
+                  <span class="reactionEmoji"><gt-emoji [symbol]="r.key"></gt-emoji></span>
+                  <span *ngIf="chat.person(r.value[0]) as p" [gtAvatar]="p" class="reactionAvatar"></span>
+                  <small *ngIf="r.value.length>1">{{fa(r.value.length)}}</small>
+                </button>
+                <span class="messageTime">
+                  <i gtIcon="push-pin" *ngIf="m.pinned"></i><small *ngIf="m.edited">ویرایش‌شده</small>
+                  <bdi>{{time(m.sentAt)}}</bdi><span class="messageReceipt" [title]="m.read?'خوانده‌شده':'ارسال‌شده'" *ngIf="m.sender===session.self.id && room.kind!=='saved'">
+                    <i [gtIcon]="m.read?'checks':'check'"></i></span>
+                </span>
+              </div>
+            </article>
+          </div>
+        </ng-container>
+      </ng-container>
+    </div>
+  </div>
+  <div class="threadSearchResults" *ngIf="searching">
+    <ul class="searchResults" *ngIf="results as matches">
+      <li *ngFor="let m of matches; trackBy:keyFor"><button (click)="jump(m.id)">
+        <strong>{{chat.name(m.sender)}}</strong><time>{{day(m.sentAt)}} · {{time(m.sentAt)}}</time>
+        <span>{{brief(m)}}</span></button></li>
+      <li *ngIf="query && !matches.length" class="searchNotice">پیامی پیدا نشد.</li>
+    </ul>
+  </div>
+</div>
+<button *ngIf="away && !searching" class="iconButton down" title="آخرین پیام" aria-label="آخرین پیام" (click)="bottom()"><i gtIcon="arrow-down"></i></button>
+<div class="threadBottom" gtComposer [room]="room" (sent)="bottom()" [hidden]="!!selecting.size || searching"></div>
+<div *ngIf="selecting.size" class="threadBottom">
+  <div class="channelFooter">
+    <button class="iconButton" aria-label="لغو انتخاب" (click)="selecting.clear()"><i gtIcon="x"></i></button>
+    {{fa(selecting.size)}} پیام انتخاب شد
+    <button class="primary" (click)="startForward()">ارسال مجدد</button>
+  </div>
+</div>
+<div class="fileDropOverlay" *ngIf="dragging"><div class="fileDropHint"><i gtIcon="paperclip"></i>فایل‌ها را اینجا رها کنید</div></div>
+<div *ngIf="context as ctx" class="messageActions" [gtPosition]="ctx.event" role="menu" (gtDismiss)="context=undefined">
+  <div class="messageMenuReactions">
+    <button *ngFor="let symbol of quick" [attr.aria-label]="'واکنش '+symbol" (click)="react(ctx.m,symbol)"><gt-emoji [symbol]="symbol"></gt-emoji></button>
+    <button aria-label="همهٔ واکنش‌ها" (click)="reacting=ctx.m;context=undefined"><i gtIcon="plus"></i></button>
+  </div>
+  <div class="messageMenuList">
+    <button role="menuitem" class="messageMenuItem" *ngIf="!room.readOnly" (click)="composer.reply(ctx.m);context=undefined"><i gtIcon="arrow-bend-up-right"></i>پاسخ</button>
+    <button role="menuitem" class="messageMenuItem" *ngIf="ctx.m.sender===session.self.id && !ctx.m.forwardedFrom && ctx.m.text && !room.readOnly" (click)="composer.edit(ctx.m);context=undefined"><i gtIcon="pencil-simple"></i>ویرایش</button>
+    <button role="menuitem" class="messageMenuItem" (click)="copy(ctx.m)"><i gtIcon="copy"></i>کپی متن</button>
+    <button role="menuitem" class="messageMenuItem" *ngIf="!room.readOnly" (click)="chat.pin(room,ctx.m);context=undefined"><i gtIcon="push-pin"></i>{{ctx.m.pinned?'برداشتن سنجاق':'سنجاق‌کردن'}}</button>
+    <button role="menuitem" class="messageMenuItem" (click)="startForward(ctx.m)"><i gtIcon="arrow-bend-up-left"></i>ارسال مجدد</button>
+    <button role="menuitem" class="messageMenuItem" (click)="toggleSelect(ctx.m)"><i gtIcon="check-circle"></i>انتخاب</button>
+    <button role="menuitem" class="messageMenuItem" data-danger="true" *ngIf="ctx.m.sender===session.self.id && !room.readOnly" (click)="deleting=ctx.m;context=undefined"><i gtIcon="trash"></i>حذف</button>
+  </div>
+</div>
+<div class="dialogLayer" *ngIf="deleting as m" (click)="deleting=undefined">
+  <section class="dialog" role="alertdialog" aria-label="حذف پیام" (click)="$event.stopPropagation()">
+    <header><i gtIcon="trash"></i><strong>حذف پیام</strong></header>
+    <p>این پیام از گفت‌وگو حذف شود؟</p>
+    <footer><button gtFocus class="secondary" (click)="deleting=undefined">انصراف</button>
+      <button class="primary danger" (click)="chat.remove(room,m);deleting=undefined">حذف پیام</button></footer>
+  </section>
+</div>
+<div class="dialogLayer" *ngIf="forwarding.length" (click)="forwarding=[]">
+  <section class="dialog" role="dialog" aria-label="ارسال مجدد" (click)="$event.stopPropagation()">
+    <header><i gtIcon="arrow-bend-up-left"></i><strong>ارسال مجدد</strong><button class="iconButton" aria-label="بستن" (click)="forwarding=[]"><i gtIcon="x"></i></button></header>
+    <input gtFocus class="field" placeholder="جست‌وجوی گفت‌وگو" [(ngModel)]="destination">
+    <div class="choices"><button *ngFor="let r of targets" class="choice" (click)="forward(r)">
+      <span class="avatar_sm" [gtAvatar]="r" [saved]="r.kind==='saved'"></span>{{r.name}}</button>
+      <p *ngIf="!targets.length">گفت‌وگویی پیدا نشد.</p>
+    </div>
+  </section>
+</div>
+<div class="dialogLayer" *ngIf="reacting as message" (click)="reacting=undefined">
+  <section class="dialog" role="dialog" aria-label="انتخاب واکنش" (click)="$event.stopPropagation()">
+    <gt-picker (pick)="react(message,$event)"></gt-picker>
+  </section>
+</div>
+<div class="dialogLayer lightbox" *ngIf="image as f" (click)="image=undefined">
+  <img [src]="f.url" [alt]="f.name"><a class="primary" [href]="f.url" [download]="f.name">دانلود تصویر</a>
+</div>

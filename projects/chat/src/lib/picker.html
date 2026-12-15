@@ -1,0 +1,24 @@
+<div class="emojiPicker">
+  <div class="emojiSearch">
+    <i gtIcon="magnifying-glass"></i>
+    <input gtFocus placeholder="جست‌وجوی شکلک" aria-label="جست‌وجوی شکلک" [(ngModel)]="query" (input)="filter(); list.scrollTop=0">
+  </div>
+  <div class="emojiCategories">
+    <button *ngFor="let g of groups" [title]="g[1]" [attr.aria-label]="g[1]" [attr.aria-pressed]="!query && g === category"
+      (click)="category=g;query='';filter();list.scrollTop=0"><gt-emoji [symbol]="g[2]"></gt-emoji></button>
+  </div>
+  <div class="emojiGroupHeading">{{query ? 'نتایج جست‌وجو' : category[1]}}
+    <select aria-label="رنگ پوست" [(ngModel)]="tone"><option *ngFor="let label of labels; index as i" [value]="i">{{label}}</option></select>
+  </div>
+  <div class="emojiResults" #list (scroll)="list.scrollHeight-list.scrollTop-list.clientHeight < 70 && limit < results.length && (limit=limit+84)">
+    <div class="emojiGrid">
+      <button *ngFor="let e of results | slice:0:limit" [title]="e[3]" [attr.aria-label]="symbol(e)" (click)="pick.emit(symbol(e))">
+        <gt-emoji [symbol]="symbol(e)"></gt-emoji>
+      </button>
+    </div>
+    <p *ngIf="!entries && !failed">در حال دریافت شکلک‌ها…</p>
+    <p *ngIf="entries && !results.length">شکلکی پیدا نشد.</p>
+    <button *ngIf="failed" (click)="load()">تلاش دوباره</button>
+    <button class="emojiMore" *ngIf="limit < results.length" (click)="limit=limit+84">نمایش بیشتر</button>
+  </div>
+</div>

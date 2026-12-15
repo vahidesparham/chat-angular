@@ -1,0 +1,34 @@
+{
+  "name": "gtalk-angular-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "package": "ng-packagr -p projects/chat/ng-package.json -c projects/chat/tsconfig.lib.json",
+    "bundle": "npm run package && npm pack ./dist/chat --pack-destination dist",
+    "prestart": "npm run package",
+    "start": "ng serve demo --port 4200 --host localhost",
+    "watch:chat": "npm run package -- --watch"
+  },
+  "dependencies": {
+    "@angular/common": "14.0.7",
+    "@angular/compiler": "14.0.7",
+    "@angular/core": "14.0.7",
+    "@angular/forms": "14.0.7",
+    "@angular/platform-browser": "14.0.7",
+    "@angular/platform-browser-dynamic": "14.0.7",
+    "rxjs": "7.5.7",
+    "tslib": "2.6.3",
+    "zone.js": "0.11.8"
+  },
+  "devDependencies": {
+    "@angular-devkit/build-angular": "14.2.13",
+    "@angular/cli": "14.2.13",
+    "@angular/compiler-cli": "14.0.7",
+    "@types/node": "16.18.11",
+    "ng-packagr": "14.0.4",
+    "typescript": "4.7.4"
+  },
+  "overrides": {
+    "sass": "1.62.1"
+  }
+}

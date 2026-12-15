@@ -1,0 +1,56 @@
+<div *ngIf="room.readOnly; else editable" class="channelFooter"><i gtIcon="lock-simple"></i>فقط مدیران می‌توانند پیام بفرستند.</div>
+<ng-template #editable>
+  <div class="composerWrap">
+    <div class="composer">
+      <div class="composerReply" *ngIf="editing || replyMessage as msg">
+        <i [gtIcon]="editing?'pencil-simple':'arrow-bend-up-right'"></i>
+        <span><strong>{{editing?'ویرایش پیام':chat.name(msg.sender)}}</strong><small>{{brief(msg)}}</small></span>
+        <button class="iconButton" aria-label="انصراف" (click)="cancelMode()"><i gtIcon="x"></i></button>
+      </div>
+      <div class="composerLine">
+        <div class="contextMenu emojiMenu" (gtDismiss)="popup==='emoji' && (popup=undefined)">
+          <button class="iconButton" [attr.aria-expanded]="popup==='emoji'" aria-label="انتخاب شکلک" title="شکلک"
+            (click)="popup=popup==='emoji'?undefined:'emoji'"><i gtIcon="smiley"></i></button>
+          <div class="emojiPanel" *ngIf="popup==='emoji'"><gt-picker [recent]="recent" (pick)="insert($event)"></gt-picker></div>
+        </div>
+        <textarea #field aria-label="متن پیام" placeholder="پیام بنویسید…" [value]="draft.text" maxlength="5000"
+          [attr.dir]="draft.text ? 'auto' : 'rtl'" rows="1" (paste)="paste($event)" (input)="input($event)" (keydown)="key($event)"></textarea>
+        <div class="contextMenu attachmentMenu" *ngIf="!editing" (gtDismiss)="popup==='attach' && (popup=undefined)">
+          <button class="iconButton" aria-label="پیوست" title="پیوست" (click)="popup=popup==='attach'?undefined:'attach'"><i gtIcon="paperclip"></i></button>
+          <input #photos type="file" hidden accept="image/*,video/*" multiple (change)="addFiles(photos.files);photos.value=''">
+          <input #documents type="file" hidden multiple (change)="addFiles(documents.files);documents.value=''">
+          <div *ngIf="popup==='attach'" class="menuItems">
+            <button (click)="photos.click();popup=undefined"><i gtIcon="image"></i>عکس و ویدیو</button>
+            <button (click)="documents.click();popup=undefined"><i gtIcon="file"></i>فایل</button>
+          </div>
+        </div>
+      </div>
+      <div *ngIf="suggestions.length" class="menuItems mentions">
+        <ng-container *ngFor="let p of suggestions"><button *ngIf="p" (click)="insert('@'+p.name+' ',true)"><span [gtAvatar]="p" class="avatar_sm"></span>{{p.name}}</button></ng-container>
+      </div>
+    </div>
+    <button *ngIf="draft.text.trim() || editing;else record" class="iconButton sendButton" [class.save]="editing"
+      [disabled]="!draft.text.trim()" [attr.aria-label]="editing?'ذخیرهٔ ویرایش':'ارسال پیام'" (click)="send()">
+      <i [gtIcon]="editing?'check':'paper-plane-right'"></i></button>
+    <ng-template #record><gt-recorder class="recorder" (recorded)="addFiles([$event])"></gt-recorder></ng-template>
+  </div>
+  <div class="dialogLayer attachDialog" *ngIf="files.length" (click)="resetFiles()">
+    <section class="dialog" role="dialog" aria-label="ارسال پیوست" (click)="$event.stopPropagation()">
+      <header><i gtIcon="paperclip"></i><strong>ارسال پیوست</strong><button class="iconButton" aria-label="بستن" (click)="resetFiles()"><i gtIcon="x"></i></button></header>
+      <div class="choices">
+        <div class="preview" *ngFor="let f of files;index as i">
+          <ng-container [ngSwitch]="kind(f.file.type)">
+            <img *ngSwitchCase="'image'" [src]="f.url" alt="">
+            <video *ngSwitchCase="'video'" [src]="f.url" controls playsinline></video>
+            <audio *ngSwitchCase="'audio'" [src]="f.url" controls></audio>
+          </ng-container>
+          <div><bdi>{{f.file.name}}</bdi><small>{{size(f.file.size)}}</small>
+            <button class="iconButton" aria-label="حذف پیوست" (click)="remove(i)"><i gtIcon="trash"></i></button>
+          </div>
+        </div>
+      </div>
+      <input gtFocus class="field" placeholder="توضیحات" maxlength="5000" [(ngModel)]="draft.text" (keydown.enter)="send()">
+      <footer><button class="primary" (click)="send()">ارسال</button></footer>
+    </section>
+  </div>
+</ng-template>

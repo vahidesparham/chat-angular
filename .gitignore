@@ -1,0 +1,9 @@
+node_modules/
+.tools/
+dist/
+.angular/
+out-tsc/
+*.tgz
+*.log
+.env*
+.local/
