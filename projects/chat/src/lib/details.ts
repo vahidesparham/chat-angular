@@ -39,7 +39,7 @@ import { fileType, presenceLabels, roomStatus, sizeLabel } from './display';
         <button class="moreItems" *ngIf="tab==='اعضا' && room.nextMember" (click)="chat.fetchMembers(room)">نمایش اعضای بیشتر</button>
         <ng-container *ngIf="tab!=='اعضا'">
           <a *ngFor="let file of files" class="doc" [href]="file.url" [download]="file.name">
-            <img *ngIf="type(file.type)==='image'; else doc" [src]="file.url" alt=""><ng-template #doc><i gtIcon="file-text"></i></ng-template>
+            <img *ngIf="type(file.type)==='image'; else doc" loading="lazy" decoding="async" [src]="file.url" alt=""><ng-template #doc><i gtIcon="file-text"></i></ng-template>
             <span><bdi>{{file.name}}</bdi><small>{{size(file.size)}}</small></span><i gtIcon="download-simple"></i>
           </a>
           <button class="moreItems" *ngIf="room.olderFiles?.media || room.olderFiles?.files" (click)="chat.fetchFiles(room,true)">نمایش پیوست‌های قدیمی‌تر</button>
@@ -62,7 +62,7 @@ export class DetailsComponent {
   canContact(id: string) {
     return (
       id !== this.chat.selfId &&
-      (!this.chat.onlineMode || this.chat.session?.rooms.some((r) => r.kind === 'direct' && r.members.includes(id)))
+      (!this.chat.onlineMode || !!this.chat.directRoom(id))
     );
   }
   ngOnInit() {

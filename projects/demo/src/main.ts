@@ -2,7 +2,7 @@ import 'zone.js';
 import { Component, HostListener, NgModule } from '@angular/core';
 import { BrowserModule } from '@angular/platform-browser';
 import { platformBrowserDynamic } from '@angular/platform-browser-dynamic';
-import { GtalkChatModule, GtalkChatService, GtalkChatTheme } from '@gtalk/chat-angular';
+import { ChatTarget, GtalkChatModule, GtalkChatService, GtalkChatTheme } from '@gtalk/chat-angular';
 interface Profile {
   slug: string;
   name: string;
@@ -77,23 +77,42 @@ class DemoComponent {
       if (!response.ok || !data.ok || !data.data?.length) throw Error();
       this.profiles = data.data;
       const query = new URLSearchParams(location.search);
-      this.switchTo(query.get('organization') || 'product', query.get('user') || 'manager');
+      const messageId = query.get('message') || undefined;
+      const roomId = query.get('room');
+      let target: ChatTarget | undefined;
+      if (roomId) target = { kind: 'room', roomId, messageId };
+      else for (const kind of ['direct', 'group', 'channel'] as const) {
+        const externalId = query.get(kind);
+        if (externalId) {
+          target = { kind, externalId, messageId };
+          break;
+        }
+      }
+      await this.switchTo(query.get('organization') || 'product', query.get('user') || 'manager', target);
     } catch {
       if (epoch === this.epoch) this.chat.disconnect('offline');
     }
   }
-  async switchTo(slug: string, user = 'manager') {
+  async switchTo(slug: string, user = 'manager', target?: ChatTarget) {
     const epoch = ++this.epoch;
-    this.profile = this.profiles.find((p) => p.slug === slug) || this.profiles[0];
-    this.user =
-      this.profile.users.find((u) => u.externalId === user)?.externalId || this.profile.users[0].externalId;
+    this.profile = this.profiles.find((p) => p.slug === slug);
+    if (!this.profile || !this.profile.users.some((u) => u.externalId === user)) {
+      this.chat.disconnect('offline');
+      return;
+    }
+    this.user = user;
     const context = { organization: this.profile.slug, user: this.user };
-    history.replaceState(null, '', '?' + new URLSearchParams(context));
-    if (
-      (await this.chat.connectLive(context)) &&
-      epoch === this.epoch &&
-      !matchMedia('(max-width:680px)').matches
-    ) {
+    const params = new URLSearchParams(context);
+    if (target) {
+      params.set(target.kind, target.kind === 'room' ? target.roomId : target.externalId);
+      if (target.messageId) params.set('message', target.messageId);
+    }
+    history.replaceState(null, '', '?' + params);
+    if (!(await this.chat.connectLive(context)) || epoch !== this.epoch) return;
+    if (target) {
+      if (!(await this.chat.openTarget(target)) && epoch === this.epoch && !this.chat.view.room)
+        this.chat.notify('گفت‌وگو در دسترس نیست.');
+    } else if (!matchMedia('(max-width:680px)').matches) {
       const group = this.chat.session?.rooms.find((r) => r.kind === 'group' && !r.archived);
       if (group) this.chat.openConversation(group.id);
     }

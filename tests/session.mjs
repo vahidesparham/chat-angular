@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as wait } from 'node:timers/promises';
 import '@angular/compiler';
-import { GtalkChatService } from '../dist/chat/fesm2015/gtalk-chat-angular.mjs';
+import { GtalkChatModule, GtalkChatService } from '../dist/chat/fesm2015/gtalk-chat-angular.mjs';
 
 const streams = new Set();
 class Source extends EventTarget {
@@ -23,6 +23,19 @@ const stream = () => {
   return [...streams][0];
 };
 globalThis.window = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
+const tabs = new Set();
+globalThis.BroadcastChannel = window.BroadcastChannel = class {
+  constructor(name) {
+    this.name = name;
+    tabs.add(this);
+  }
+  postMessage(data) {
+    assert.equal(data, 'list');
+    for (const other of tabs)
+      if (other !== this && other.name === this.name) other.onmessage({ data });
+  }
+  close() { tabs.delete(this); }
+};
 globalThis.document = new EventTarget();
 globalThis.location = { origin: 'http://localhost:4200' };
 globalThis.EventSource = Source;
@@ -40,6 +53,10 @@ let version = 0;
 let failed = false;
 let limitNextUpdate = false;
 let updateCalls = 0;
+let releaseTarget;
+let resolutions = 0;
+let roomCount = 1;
+let listCalls = 0;
 const history = Array.from({ length: 300 }, (_, i) => {
   const time = new Date(Date.UTC(2026, 1, 1, 0, i)).toISOString();
   return {
@@ -65,7 +82,17 @@ globalThis.fetch = async (url, options) => {
       return send({ organizationId: me, userId: me, name: me, notify, capabilities: { notifications: true } });
     case '/contacts':
       return send({ contacts: [] });
+    case '/resolve':
+      resolutions++;
+      if (post.externalId === 'late') await new Promise((resolve) => { releaseTarget = resolve; });
+      return send({ roomId: 'room' });
     case '/conversations':
+      listCalls++;
+      if (roomCount > 1)
+        return send({ conversations: Array.from({ length: roomCount }, (_, i) => ({
+          id: 'room' + i, peerId: 'peer' + i, title: 'Person ' + i, kind: 'direct',
+          open: true, activityAt: '2026-01-01T00:00:00Z', unread: 0
+        })) });
       return send({ conversations: [{ id: 'room', title: 'Room', kind: 'direct', open: true, unread: 0 }] });
     case '/notifications': {
       const data = {
@@ -137,9 +164,30 @@ try {
   await wait(10);
   assert.equal(chat.view.connection, 'ready');
   const firstStream = stream();
+  assert(!await chat.openTarget({ kind: 'direct', externalId: 'friend', organizationId: 'b' }));
+  assert.equal(resolutions, 0);
+  assert(!await chat.openTarget({ kind: 'channel', externalId: 'friend' }));
+  assert(await chat.openTarget({ kind: 'direct', externalId: 'friend', organizationId: 'a', messageId: '29' }));
+  assert.equal(room.focusMessage, '29');
+  const stale = chat.openTarget({ kind: 'direct', externalId: 'late', messageId: '15' });
   chat.openConversation('room');
+  releaseTarget();
+  assert(!await stale);
+  assert.equal(room.focusMessage, undefined);
   assert.equal(stream(), firstStream);
   assert.equal(room.messages.length, 30);
+  assert.equal(tabs.size, 1);
+  const [tab] = tabs;
+  const secondTab = new window.BroadcastChannel(tab.name);
+  const before = listCalls;
+  secondTab.postMessage('list');
+  secondTab.postMessage('list');
+  secondTab.close();
+  await wait(350);
+  assert.equal(listCalls, before + 1);
+  const file = { id: 'report', name: 'report.txt', media: 'file', type: 'text/plain', size: 15 };
+  firstStream.emit('message', { ...history.at(-1), attachments: [file] });
+  assert.equal(room.messages.at(-1).attachments[0].url, '/api/chat/a/conversations/room/messages/299/files/report?download=1');
   assert.equal(inbox.unread, 1);
   chat.markRead(room);
   chat.markRead(room);
@@ -200,7 +248,13 @@ try {
   const late = chat.refreshNotifications();
   await wait(5);
   holdInbox = false;
+  const previous = chat.openTarget({ kind: 'direct', externalId: 'late' });
   await chat.connectLive({ user: 'b' }, 'room');
+  assert(!tabs.has(tab));
+  assert.notEqual([...tabs][0].name, tab.name);
+  assert(!chat.view.room.messages.some(m => m.attachments?.length));
+  releaseTarget();
+  assert(!await previous);
   assert(aborted);
   assert.equal(inbox.items.length, 0);
   release();
@@ -220,9 +274,27 @@ try {
   window.dispatchEvent(new Event('online'));
   await wait(5);
   assert.equal(chat.session, null);
+  assert.equal(tabs.size, 0);
   assert.equal(streams.size, 0);
   assert.equal(inbox.items.length, 0);
   assert(!failed);
+  const foreign = new GtalkChatService({ apiBaseUrl: 'https://other.invalid/chat' }, {}, { run: (fn) => fn() });
+  assert(!await foreign.connectLive({ user: 'a' }));
+  foreign.ngOnDestroy();
+  roomCount = 10000;
+  assert(await chat.connectLive({ user: 'many' }));
+  const Sidebar = GtalkChatModule.ɵmod.declarations.find(c => c.prototype.tabKey);
+  const sidebar = new Sidebar(chat);
+  sidebar.session = chat.session;
+  assert.equal(chat.directRoom('peer9999').id, 'room9999');
+  assert.equal(sidebar.windowed.total, roomCount);
+  assert.equal(sidebar.windowed.items.length, 36);
+  sidebar.list = { nativeElement: { scrollTop: 72 * 9990, clientHeight: 720 } };
+  sidebar.onScroll();
+  assert.equal(sidebar.windowed.items.at(-1).id, 'room9999');
+  sidebar.query = 'Person 9999';
+  assert.equal(sidebar.windowed.total, 1);
+  console.log('Passed: scoped targets, stale responses, 10,000 synthetic rooms and 36 rendered rows');
   console.log('Passed: 300 messages, receipts, notification preferences, reconnection, isolation and cleanup');
 } finally {
   chat.ngOnDestroy();

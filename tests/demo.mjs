@@ -67,6 +67,14 @@ for (const organization of ['product', 'sales']) {
       scope.ids.add(self.organizationId);
       const { conversations } = await send('/conversations');
       assert(conversations.some((r) => r.kind === 'group'));
+      for (const kind of ['direct', 'group', 'channel']) {
+        const externalId = kind === 'direct' && user === 'manager' ? 'member' : 'manager';
+        const target = await send('/resolve', { kind, externalId });
+        assert.deepEqual(Object.keys(target), ['roomId']);
+        assert(conversations.some((r) => r.kind === kind && r.id === target.roomId));
+      }
+      if (user === 'member')
+        await assert.rejects(send('/resolve', { kind: 'direct', externalId: 'colleague' }), /HTTP 403/);
       for (const room of conversations) scope.rooms.add(room.id);
       if (self.capabilities.notifications) {
         const inbox = await send('/notifications');

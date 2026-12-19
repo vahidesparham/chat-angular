@@ -2,7 +2,9 @@
   <div class="page">
     <div class="workspace" [attr.data-info-open]="details" [attr.data-chat-open]="!!view.room">
       <ng-container *ngIf="view.session as session; else status">
-        <span *ngIf="view.connection==='offline'" class="connectionWarning" role="status">ارتباط قطع شده، در حال اتصال دوباره…</span>
+        <span *ngIf="view.connection==='offline'" class="connectionWarning" role="status">
+          <i gtIcon="wifi-slash"></i>ارتباط قطع شد. در حال اتصال دوباره…
+        </span>
         <ng-container *ngFor="let current of [session]">
           <aside gtSidebar class="sidebar" [session]="current" [active]="view.room" aria-label="گفت‌وگوها"></aside>
           <ng-container *ngIf="view.room as selected; else idle">
@@ -18,10 +20,14 @@
         </ng-container>
       </ng-container>
       <ng-template #status>
-        <section class="state" role="status">
+        <aside class="sidebar placeholders" *ngIf="view.connection==='loading'" aria-hidden="true">
+          <div class="placeholderSearch"></div>
+          <div class="placeholderRow" *ngFor="let n of [1,2,3,4,5,6,7]"><span></span></div>
+        </aside>
+        <section class="state" [class.connecting]="view.connection==='loading'" role="status">
           <div class="threadEmpty"><i [gtIcon]="view.connection==='offline' ? 'wifi-slash' : 'chats-circle'"></i>
-            {{view.connection==='offline' ? 'سرویس گفت‌وگو در دسترس نیست.' : view.connection==='loading' ? 'در حال دریافت گفت‌وگوها…' : 'نشست گفت‌وگو فعال نیست.'}}
-            <button class="primary" *ngIf="view.connection==='offline'" (click)="retry.emit()">تلاش دوباره</button>
+            <strong>{{view.connection==='offline' ? 'اتصال به گفت‌وگو برقرار نشد' : view.connection==='loading' ? 'در حال دریافت گفت‌وگوها…' : 'نشست گفت‌وگو فعال نیست.'}}</strong>
+            <button type="button" class="primary" *ngIf="view.connection==='offline'" (click)="retry.emit()">تلاش دوباره</button>
           </div>
         </section>
       </ng-template>

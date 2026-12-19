@@ -47,6 +47,7 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
   selecting = new Set<string>();
   forwarding: ChatMessage[] = [];
   destination = '';
+  targetLimit = 40;
   readonly quick = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏'];
   time = time;
   day = day;
@@ -121,14 +122,22 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
     const epoch = this.epoch;
     this.pending = true;
     const data = await this.chat.search(this.room, this.query.trim(), this.nextSearch);
-    if (this.destroyed || epoch !== this.epoch || !data) return;
-    this.remoteResults = [...this.remoteResults, ...data.items];
-    this.nextSearch = data.previous;
+    if (this.destroyed || epoch !== this.epoch) return;
     this.pending = false;
     this.cd.markForCheck();
+    if (!data) return;
+    this.remoteResults = [...this.remoteResults, ...data.items];
+    this.nextSearch = data.previous;
   }
   get targets() {
-    return this.session.rooms.filter((r) => !r.readOnly && normalize(r.name).includes(normalize(this.destination)));
+    const term = normalize(this.destination);
+    const items: ChatRoom[] = [];
+    for (const room of this.session.rooms) {
+      if (room.readOnly || (term && !normalize(room.name).includes(term))) continue;
+      if (items.length === this.targetLimit) return { items, more: true };
+      items.push(room);
+    }
+    return { items, more: false };
   }
   get unreadId() {
     return this.room.unread && (this.room.firstUnread || this.initialUnread);
@@ -152,6 +161,7 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
       !this.paging &&
       !document.hidden &&
       document.hasFocus() &&
+      this.scroller?.nativeElement.clientHeight &&
       !this.searching
     )
       this.chat.markRead(this.room);
@@ -255,6 +265,7 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
   startForward(m?: ChatMessage) {
     this.context = undefined;
     this.destination = '';
+    this.targetLimit = 40;
     this.forwarding = m ? [m] : this.room.messages.filter((item) => this.selecting.has(item.id));
   }
   async forward(target: ChatRoom) {

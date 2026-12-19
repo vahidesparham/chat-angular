@@ -70,7 +70,11 @@ export class ApiError extends Error {
   }
 }
 
-export const route = (r: ChatRoom) => '/conversations/' + encodeURIComponent(r.id);
+export function segment(id: string) {
+  if (typeof id !== 'string' || !/^[\w-][\w.-]{0,127}$/.test(id)) throw Error('Invalid chat identifier');
+  return id;
+}
+export const route = (r: ChatRoom) => '/conversations/' + segment(r.id);
 export const postHeaders = { 'Content-Type': 'application/json', 'X-GTalk-Chat': '1' };
 
 /** The embedding application's same-origin backend owns the proof cookie and renews its upstream grant. */
@@ -84,7 +88,8 @@ export class LiveApi {
     private expired: () => void
   ) {
     const base = new URL(endpoint, location.origin);
-    if (base.origin !== location.origin || base.search || base.hash || base.pathname.includes('//'))
+    if (!/^https?:$/.test(base.protocol) || base.origin !== location.origin || base.username || base.password ||
+        base.search || base.hash || base.pathname.includes('//') || /%2f|%5c/i.test(base.pathname))
       throw Error('Invalid chat host');
     this.base = base.pathname.replace(/\/$/, '');
   }
@@ -93,7 +98,8 @@ export class LiveApi {
       '/connect',
       context
     );
-    if (!path.startsWith(this.base + '/') || !/^[a-z0-9_-]+$/i.test(path.slice(this.base.length + 1)))
+    if (!organizationId || typeof path !== 'string' || !path.startsWith(this.base + '/') ||
+        !/^[a-z0-9_-]+$/i.test(path.slice(this.base.length + 1)))
       throw Error('Invalid session path');
     this.path = path;
     const me = await this.identity();
@@ -110,6 +116,7 @@ export class LiveApi {
     }>('/session');
   }
   url(path: string) {
+    if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) throw Error('Invalid chat path');
     return (this.path || this.base) + path;
   }
   async request<T = unknown>(path: string, body?: object): Promise<T> {
@@ -126,6 +133,8 @@ export class LiveApi {
         method: body ? 'POST' : 'GET',
         signal: control.signal,
         credentials: 'same-origin',
+        mode: 'same-origin',
+        referrerPolicy: 'origin',
         cache: 'no-store',
         redirect: 'error',
         headers: file
@@ -142,10 +151,13 @@ export class LiveApi {
         body: file || (body ? JSON.stringify(body) : undefined),
       });
       if (this.path && (result.status === 401 || (path === '/session' && result.status === 403))) this.expired();
-      const payload = await result.json();
+      const payload = await result.json().catch(() => null);
       if (this.closed) throw Error('Closed');
-      if (!result.ok || !payload.ok)
-        throw new ApiError(result.status, payload.code, Number(result.headers?.get('Retry-After')) || 0);
+      if (!result.ok || !payload?.ok) {
+        const delay = result.headers?.get('Retry-After');
+        const seconds = delay && !/^\d+$/.test(delay) ? Math.ceil((Date.parse(delay) - Date.now()) / 1000) : Number(delay);
+        throw new ApiError(result.ok && !payload ? 502 : result.status, payload?.code || 'CHAT_REQUEST_FAILED', seconds || 0);
+      }
       return payload.data;
     } finally {
       clearTimeout(timer);
@@ -163,6 +175,8 @@ export class LiveApi {
         body: '{}',
         keepalive: true,
         credentials: 'same-origin',
+        mode: 'same-origin',
+        referrerPolicy: 'origin',
         redirect: 'error',
       }).catch(() => {});
   }

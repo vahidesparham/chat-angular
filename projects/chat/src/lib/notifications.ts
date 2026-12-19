@@ -28,7 +28,7 @@ export class GtalkChatNotificationsComponent {
   ) {}
 
   title(item: ChatNotification) {
-    return this.chat.session?.rooms.find((r) => r.id === item.roomId)?.name || this.labels[item.kind];
+    return (item.roomId && this.chat.roomById(item.roomId)?.name) || this.labels[item.kind];
   }
   stamp(item: ChatNotification) {
     return this.date.format(new Date(item.sentAt));

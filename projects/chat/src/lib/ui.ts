@@ -29,7 +29,7 @@ export class Assets {
 @Component({
   selector: 'i[gtIcon]',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { 'aria-hidden': 'true' },
+  host: { class: 'gtIcon', 'aria-hidden': 'true' },
   template:
     '<svg fill="currentColor" width="1em" height="1em" focusable="false"><use [attr.href]="assets.root + \'icons.svg#\' + gtIcon"></use></svg>',
 })

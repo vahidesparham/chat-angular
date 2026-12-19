@@ -51,14 +51,15 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
     return this.draft.replyTo ? this.room.messages.find((m) => m.id === this.draft.replyTo) : undefined;
   }
   get suggestions() {
-    return this.mention && this.room.kind === 'group'
-      ? this.room.members
-          .map((id) => this.chat.person(id))
-          .filter(
-            (p) => p && p.id !== this.chat.selfId && normalize(p.name).includes(normalize(this.mention.slice(1)))
-          )
-          .slice(0, 6)
-      : [];
+    if (!this.mention || this.room.kind !== 'group') return [];
+    const term = normalize(this.mention.slice(1));
+    const matches = [];
+    for (const id of this.room.members) {
+      const person = this.chat.person(id);
+      if (person && id !== this.chat.selfId && normalize(person.name).includes(term)) matches.push(person);
+      if (matches.length === 6) break;
+    }
+    return matches;
   }
   resize() {
     if (!this.field) return;
@@ -139,17 +140,11 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
         if ((await this.chat.edit(this.room, this.editing, this.draft.text)) && !this.destroyed) this.cancelMode();
         return;
       }
-      if (
-        !(await this.chat.send(
-          this.room,
-          this.draft.text,
-          this.files.map((f) => f.file),
-          this.draft.replyTo
-        ))
-      )
-        return;
-      this.draft.text = '';
-      this.draft.replyTo = undefined;
+      const draft = this.draft;
+      const { text, replyTo } = draft;
+      if (!(await this.chat.send(this.room, text, this.files.map((f) => f.file), replyTo))) return;
+      if (draft.text === text) draft.text = '';
+      if (draft.replyTo === replyTo) draft.replyTo = undefined;
       if (this.destroyed) return;
       this.sending = false;
       this.resetFiles();

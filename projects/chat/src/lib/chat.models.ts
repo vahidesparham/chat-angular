@@ -1,6 +1,10 @@
 import { InjectionToken } from '@angular/core';
 
 export type GtalkChatTheme = 'system' | 'light' | 'dark';
+export type ChatTarget = { organizationId?: string; messageId?: string } & (
+  | { kind: 'room'; roomId: string }
+  | { kind: 'direct' | 'group' | 'channel'; externalId: string }
+);
 export interface GtalkChatConfig {
   apiBaseUrl?: string;
   assetsBaseUrl?: string;

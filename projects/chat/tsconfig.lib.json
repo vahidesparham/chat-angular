@@ -2,8 +2,8 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "outDir": "../../out-tsc/chat",
-    "declaration": true, "declarationMap": true,
-    "inlineSources": true, "sourceMap": true
+    "declaration": true, "declarationMap": false,
+    "inlineSources": false, "sourceMap": false
   },
   "angularCompilerOptions": { "compilationMode": "partial" },
   "include": ["src/**/*.ts"]

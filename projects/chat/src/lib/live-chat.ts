@@ -8,16 +8,17 @@ import {
   ChatSession,
   Presence,
 } from './chat.models';
-import { ApiError, Conversation, FileInfo, Hits, LiveApi, Message, Page, Receipt, route } from './live-api';
+import { ApiError, Conversation, FileInfo, Hits, LiveApi, Message, Page, Receipt, route, segment } from './live-api';
 import { EmojiAssets } from './emoji';
 
 interface Hooks {
-  emit: () => void;
+  emit: (unreadChanged?: boolean) => void;
   notice: (message: string) => void;
   connected: (ready: boolean) => void;
   inbox: (state: ChatNotificationState) => void;
   revoked: () => void;
   removed: () => void;
+  forget: (room: ChatRoom) => void;
   deleted: (room: ChatRoom, id: string) => void;
 }
 interface History {
@@ -48,6 +49,11 @@ export class LiveChat {
   private current?: ChatRoom;
   private history = new WeakMap<ChatRoom, History>();
   private source?: EventSource;
+  private tabs?: BroadcastChannel;
+  private watchdog?: number;
+  private lastEvent = 0;
+  private rooms = new Map<string, ChatRoom>();
+  private direct = new Map<string, ChatRoom>();
   private retries = 0;
   private retryTimer?: number;
   private listTimer?: number;
@@ -88,10 +94,22 @@ export class LiveChat {
       rooms: [],
       capabilities: { calls: false, createRooms: false, notifications: !!me.capabilities?.notifications },
     };
-    await this.contacts();
-    await this.list();
+    await Promise.all([this.contacts(), this.list()]);
+    this.hydratePeers();
     this.inbox.configure(!!me.capabilities?.notifications, me.notify);
     if (this.api.closed) throw Error('Closed');
+    // Only invalidate cached state. Each tab re-reads through its own authorized session.
+    if (window.BroadcastChannel) {
+      try {
+        this.tabs = new BroadcastChannel('gtalk-chat:' + JSON.stringify([me.organizationId, me.userId]));
+        this.tabs.onmessage = ({ data }) => {
+          if (data !== 'list' || this.api.closed || !navigator.onLine) return;
+          this.scheduleList();
+        };
+      } catch {
+        // Storage-restricted hosts can rely on stream events and visibility refreshes.
+      }
+    }
     window.addEventListener('online', this.resume);
     window.addEventListener('offline', this.retry);
     document.addEventListener('visibilitychange', this.visible);
@@ -101,11 +119,41 @@ export class LiveChat {
     const { contacts } = await this.api.request<{
       contacts: { userId: string; name: string; department?: string }[];
     }>('/contacts');
+    const active = new Set([this.session.self.id]);
     this.session.contacts = contacts.map(({ userId: id, name, department }, i) => {
-      const person = { ...this.people.get(id), id, name, description: department, tone: tones[i % tones.length] };
+      active.add(id);
+      const person = Object.assign(this.people.get(id) || { id, name }, {
+        name, description: department, tone: tones[i % tones.length],
+      });
       this.people.set(id, person);
       return person;
     });
+    for (const id of this.people.keys()) if (!active.has(id)) this.people.delete(id);
+  }
+  roomById(id: string) {
+    return this.rooms.get(id);
+  }
+  directRoom(id: string) {
+    return this.direct.get(id);
+  }
+  private hydratePeers() {
+    for (const [id, room] of this.direct) {
+      const peer = this.people.get(id);
+      if (peer) {
+        peer.presence = room.presence;
+        room.tone = peer.tone;
+      }
+    }
+  }
+  async resolve(kind: 'direct' | 'group' | 'channel', externalId: string) {
+    try {
+      const { roomId } = await this.api.request<{ roomId: string }>('/resolve', { kind, externalId });
+      if (!this.rooms.has(roomId)) await this.list();
+      return this.rooms.get(roomId)?.kind === kind ? roomId : undefined;
+    } catch (e) {
+      this.error(e);
+      return undefined;
+    }
   }
   private info(room: ChatRoom) {
     let h = this.history.get(room);
@@ -121,14 +169,21 @@ export class LiveChat {
     try {
       const data = await this.api.request<{ conversations: Conversation[] }>('/conversations');
       this.lastList = Date.now();
-      const old = new Map(this.session.rooms.map((r) => [r.id, r]));
+      const old = this.rooms;
+      const next = new Map<string, ChatRoom>();
+      const direct = new Map<string, ChatRoom>();
       this.session.rooms = data.conversations
         .sort((a, b) => Date.parse(b.activityAt) - Date.parse(a.activityAt))
         .map((item) => {
           const { id, kind, peerId, lastMessage: last, peerReadThrough } = item;
+          segment(id);
           const room: ChatRoom = old.get(id) || { id, kind, name: item.title, members: [], messages: [] };
+          next.set(id, room);
           const peer = peerId ? this.people.get(peerId) : undefined;
-          if (peerId) room.members = [this.session.self.id, peerId];
+          if (kind === 'direct' && peerId) {
+            room.members = [this.session.self.id, peerId];
+            direct.set(peerId, room);
+          }
           // A direct room without an uploaded picture returns an "O" generated
           // from the internal oc- username. Show the contact's initials instead.
           const avatar = item.hasAvatar && kind !== 'direct' ? this.api.url(route(room) + '/avatar') : undefined;
@@ -164,8 +219,11 @@ export class LiveChat {
             this.scheduleRoom();
           return room;
         });
-      if (this.current && !this.session.rooms.includes(this.current)) this.hooks.removed();
-      this.hooks.emit();
+      this.rooms = next;
+      this.direct = direct;
+      for (const [id, room] of old) if (!next.has(id)) this.hooks.forget(room);
+      if (this.current && !next.has(this.current.id)) this.hooks.removed();
+      this.hooks.emit(true);
     } finally {
       this.listing = false;
       if (this.listAgain) {
@@ -219,7 +277,7 @@ export class LiveChat {
   }
   private attachment(room: ChatRoom, messageId: string, file: FileInfo): ChatAttachment {
     const path =
-      route(room) + '/messages/' + encodeURIComponent(messageId) + '/files/' + encodeURIComponent(file.id);
+      route(room) + '/messages/' + segment(messageId) + '/files/' + segment(file.id);
     return {
       name: file.name,
       size: file.size,
@@ -235,6 +293,7 @@ export class LiveChat {
   ) {
     if (room !== this.current) return;
     const info = this.info(room);
+    if (!rows.length && !deleted.length) return;
     const items = new Map(room.messages.map((m) => [m.id, m]));
     for (const id of deleted) {
       const old = items.get(id);
@@ -275,9 +334,9 @@ export class LiveChat {
               text: this.display(q.text || q.attachmentName || ''),
             }
           : undefined,
-        reactions: {},
-        reactionCodes: {},
-        reactionCounts: {},
+        reactions: Object.create(null),
+        reactionCodes: Object.create(null),
+        reactionCounts: Object.create(null),
       };
       for (const reaction of m.reactions || []) {
         const emoji = reaction.symbol || reaction.emoji;
@@ -315,7 +374,7 @@ export class LiveChat {
       const data = await this.api.request<{ items: ChatPerson[]; nextOffset: number | null; total: number }>(
         route(room) + '/members?offset=' + offset
       );
-      if (!this.session.rooms.includes(room)) return;
+      if (this.current !== room || this.rooms.get(room.id) !== room) return;
       const ids = new Set(offset ? room.members : []);
       for (const { id, name, presence } of data.items) {
         const person = this.people.get(id) || { id, name };
@@ -345,7 +404,7 @@ export class LiveChat {
           const data = await this.api.request<{
             items: { messageId: string; file: FileInfo }[];
             previous?: string;
-          }>(route(room) + '/attachments?kind=' + kind + (older ? '&previous=' + cursor : ''));
+          }>(route(room) + '/attachments?kind=' + kind + (older ? '&previous=' + encodeURIComponent(cursor!) : ''));
           next[kind] = data.previous;
           return data.items
             .filter((item) => !this.info(room).removed.has(item.messageId))
@@ -372,8 +431,10 @@ export class LiveChat {
     }));
   }
   private async pins(room: ChatRoom) {
+    const info = this.info(room);
     const data = await this.api.request<Hits>(route(room) + '/pins');
-    room.pinnedPreview = this.hits(data)[0];
+    if (this.history.get(room) !== info || this.current !== room) return;
+    room.pinnedPreview = this.hits(data).find(m => !info.removed.has(m.id));
     this.hooks.emit();
   }
   async search(room: ChatRoom, query: string, previous?: string) {
@@ -479,7 +540,7 @@ export class LiveChat {
       const first = room.messages[0]?.sentAt ?? Infinity;
       const updates = (page.updated || []).filter((m) => ids.has(m.id) || Date.parse(m.sentAt) >= first);
       this.merge(room, [...page.messages, ...updates], page.deleted);
-      room.unread = page.readGuard?.unread ?? 0;
+      this.updateUnread(room, page.readGuard?.unread ?? 0);
       room.failed = false;
     } catch (e) {
       if (this.current === room && this.history.get(room) === info && !this.api.closed) {
@@ -496,10 +557,15 @@ export class LiveChat {
       info.loading = false;
       if (this.history.get(room) === info) {
         room.loading = !room.messages.length && Date.now() < this.refreshAfter;
-        this.hooks.emit();
+        this.hooks.emit(true);
         if (info.dirty) this.scheduleRoom();
       }
     }
+  }
+  private updateUnread(room: ChatRoom, unread: number) {
+    if (room.unread === unread) return;
+    room.unread = unread;
+    this.session.rooms = this.session.rooms.slice();
   }
   async read(room: ChatRoom) {
     const info = this.info(room);
@@ -512,10 +578,13 @@ export class LiveChat {
       const result = await this.api.request<{ unread: number }>(route(room) + '/read', guard);
       if (this.history.get(room) !== info) return;
       if (info.guard === guard) {
-        room.unread = result.unread;
+        this.updateUnread(room, result.unread);
         info.guard = undefined;
       }
-      if (guard.unread) this.inbox.refresh();
+      if (guard.unread) {
+        this.inbox.refresh();
+        this.tabs?.postMessage('list');
+      }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) this.scheduleRoom();
       else if (throttled(e)) {
@@ -524,7 +593,7 @@ export class LiveChat {
       } else if (retryable(e)) this.retry();
     } finally {
       info.reading = false;
-      this.hooks.emit();
+      this.hooks.emit(true);
     }
   }
 
@@ -552,7 +621,14 @@ export class LiveChat {
       }
     }
     clearTimeout(this.typingTimeout);
+    clearTimeout(this.roomTimer);
+    this.roomTimer = undefined;
     this.current = room;
+    if (navigator.onLine === false || this.retryTimer || this.resuming) {
+      if (room) room.loading = !room.messages.length;
+      if (navigator.onLine === false) this.retry();
+      return;
+    }
     if (room) {
       room.loading = !room.messages.length;
       room.failed = false;
@@ -565,8 +641,11 @@ export class LiveChat {
   }
   private visible = () => {
     if (!document.hidden) {
-      if (!this.source) this.resume();
-      else {
+      if (!this.source || Date.now() - this.lastEvent > 30000) {
+        this.source?.close();
+        this.source = undefined;
+        void this.resume();
+      } else {
         this.scheduleList();
         this.scheduleRoom();
         this.inbox.refresh();
@@ -574,9 +653,10 @@ export class LiveChat {
     }
   };
   private resume = async () => {
-    if (this.api.closed || this.resuming || this.reconnectAfter > Date.now()) return;
+    if (this.api.closed || this.resuming || !navigator.onLine || this.source) return;
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
+    if (this.reconnectAfter > Date.now()) return this.retry();
     this.resuming = true;
     try {
       const me = await this.api.identity();
@@ -586,7 +666,12 @@ export class LiveChat {
         return;
       }
       this.inbox.configure(!!me.capabilities?.notifications, me.notify);
-      if (!this.source) this.listen(true);
+      if (!this.source) {
+        await Promise.all([this.contacts(), this.list()]);
+        if (this.api.closed || !navigator.onLine) return;
+        this.hydratePeers();
+        this.listen(true);
+      }
     } catch (e) {
       if (throttled(e)) this.reconnectAfter = Date.now() + delayFor(e.retryAfter);
       this.retry();
@@ -595,17 +680,25 @@ export class LiveChat {
     }
   };
   private retry = () => {
-    if (this.api.closed || this.retryTimer) return;
+    if (this.api.closed) return;
+    clearTimeout(this.watchdog);
     this.source?.close();
     this.source = undefined;
     this.hooks.connected(false);
+    if (navigator.onLine === false) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = undefined;
+      return;
+    }
+    if (this.retryTimer) return;
     this.retryTimer = window.setTimeout(
       this.resume,
       Math.max(this.reconnectAfter - Date.now(), Math.min(30000, 800 * 2 ** this.retries++)) + Math.random() * 400
     );
   };
   private listen(recovering = false) {
-    if (this.api.closed || Date.now() < this.reconnectAfter) return;
+    if (this.api.closed) return;
+    if (navigator.onLine === false || Date.now() < this.reconnectAfter) return this.retry();
     clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
     this.source?.close();
@@ -614,6 +707,17 @@ export class LiveChat {
     const source = (this.source = new EventSource(
       this.api.url('/conversations/events' + (room ? '?roomId=' + encodeURIComponent(room.id) : ''))
     ));
+    // The host sends a notification count every five seconds, even in a quiet room.
+    // A suspended or half-open connection may never fire EventSource.onerror.
+    clearTimeout(this.watchdog);
+    this.lastEvent = Date.now();
+    const watch = () => {
+      if (this.source !== source || this.api.closed) return;
+      const wait = (this.lastReady ? 30000 : 65000) - (Date.now() - this.lastEvent);
+      if (wait <= 0) this.retry();
+      else this.watchdog = window.setTimeout(watch, wait);
+    };
+    this.watchdog = window.setTimeout(watch, 30000);
     const on = <T>(name: string, handler: (payload: T) => void) => {
       source.addEventListener(name, (event: Event) => {
         if (this.source !== source || this.api.closed) return;
@@ -623,6 +727,7 @@ export class LiveChat {
         } catch {
           return;
         }
+        this.lastEvent = Date.now();
         handler(payload);
       });
     };
@@ -633,7 +738,11 @@ export class LiveChat {
       this.hooks.connected(true);
       // Opening the room has already started a snapshot. Reconcile after
       // reconnect or a slow handshake, without duplicating every initial read.
-      if (recovering || Date.now() - this.lastList > 3000) this.scheduleList();
+      if (Date.now() - this.lastList > 3000) this.scheduleList();
+      if (recovering && room) {
+        void this.members(room);
+        void this.pins(room).catch(() => {});
+      }
       if (room && (recovering || (!this.info(room).loading && Date.now() - this.lastSync > 3000)))
         this.scheduleRoom();
     });
@@ -686,11 +795,12 @@ export class LiveChat {
     on<{ id: string; status: Presence }>('presence', ({ id, status }) => {
       const person = this.people.get(id);
       if (person) person.presence = status;
-      for (const r of this.session.rooms) if (r.kind === 'direct' && r.members[1] === id) r.presence = status;
+      const direct = this.direct.get(id);
+      if (direct) direct.presence = status;
       this.hooks.emit();
     });
     on<Receipt & { roomId: string }>('receipt', (receipt) => {
-      const target = this.session.rooms.find((r) => r.id === receipt.roomId);
+      const target = this.rooms.get(receipt.roomId);
       if (target) {
         this.receipt(target, receipt);
         this.hooks.emit();
@@ -739,7 +849,7 @@ export class LiveChat {
     try {
       await task();
       if (this.api.closed) return false;
-      this.hooks.emit();
+      this.hooks.emit(true);
       this.scheduleList();
       return true;
     } catch (error) {
@@ -760,8 +870,10 @@ export class LiveChat {
       await this.api.request(route(room) + '/' + op, archive ? { open: !next } : { muted: next });
       if (archive) {
         room.archived = next;
+        this.session.rooms = this.session.rooms.slice();
         if (this.current === room) this.hooks.removed();
       } else room.muted = next;
+      this.tabs?.postMessage('list');
     });
   }
   private key(intent: string) {
@@ -792,7 +904,7 @@ export class LiveChat {
             const result = await this.api.request<{ fileId: string }>(path, file);
             this.uploads.set(file, (upload = { id: result.fileId }));
           }
-          const target = path + '/' + encodeURIComponent(upload.id);
+          const target = path + '/' + segment(upload.id);
           const data = await this.api
             .request<{
               message: Message;
@@ -859,9 +971,11 @@ export class LiveChat {
     window.removeEventListener('online', this.resume);
     window.removeEventListener('offline', this.retry);
     document.removeEventListener('visibilitychange', this.visible);
-    for (const timer of [this.roomTimer, this.listTimer, this.retryTimer, this.typingTimer, this.typingTimeout])
+    for (const timer of [this.roomTimer, this.listTimer, this.retryTimer, this.typingTimer, this.typingTimeout, this.watchdog])
       clearTimeout(timer);
     this.source?.close();
+    this.tabs?.close();
+    this.tabs = undefined;
     this.api.close();
     this.current = undefined;
     this.keys.clear();

@@ -14,7 +14,7 @@ import {
 import { Subscription } from 'rxjs';
 import { Assets } from './ui';
 import { GtalkChatService } from './chat.service';
-import { ChatCallRequest, ChatConnection, GtalkChatConfig, GtalkChatTheme, GTALK_CHAT_CONFIG } from './chat.models';
+import { ChatCallRequest, ChatConnection, ChatTarget, GtalkChatConfig, GtalkChatTheme, GTALK_CHAT_CONFIG } from './chat.models';
 
 @Component({
   selector: 'gtalk-chat',
@@ -26,6 +26,10 @@ import { ChatCallRequest, ChatConnection, GtalkChatConfig, GtalkChatTheme, GTALK
 export class GtalkChatComponent implements OnInit, OnDestroy {
   @Input() theme: GtalkChatTheme = this.config.theme || 'system';
   @Input() initialRoomId?: string;
+  @Input() set target(value: ChatTarget | null | undefined) {
+    this.pendingTarget = value || undefined;
+    if (this.chat.session) this.followTarget();
+  }
   @Output() roomChange = new EventEmitter<string | null>(true);
   @Output() unreadCountChange = new EventEmitter<number>(true);
   @Output() connectionChange = new EventEmitter<ChatConnection>(true);
@@ -42,6 +46,18 @@ export class GtalkChatComponent implements OnInit, OnDestroy {
     '--gtalk-pattern': this.assets.wallpaper('pattern.svg'),
   };
   private subscriptions = new Subscription();
+  private pendingTarget?: ChatTarget;
+  private destroyed = false;
+  private followTarget() {
+    const target = this.pendingTarget;
+    const session = this.chat.session;
+    if (!target || !session) return;
+    queueMicrotask(() => {
+      if (this.destroyed || this.pendingTarget !== target || this.chat.session !== session) return;
+      this.pendingTarget = undefined;
+      void this.chat.openTarget(target);
+    });
+  }
   private timer?: ReturnType<typeof setTimeout>;
   constructor(
     public chat: GtalkChatService,
@@ -57,13 +73,15 @@ export class GtalkChatComponent implements OnInit, OnDestroy {
     };
     media.addEventListener('change', sync);
     this.subscriptions.add(() => media.removeEventListener('change', sync));
-    if (this.initialRoomId && this.chat.session) this.chat.openConversation(this.initialRoomId);
+    if (this.initialRoomId && !this.pendingTarget) this.pendingTarget = { kind: 'room', roomId: this.initialRoomId };
     let first = true;
     this.subscriptions.add(
       this.chat.view$.subscribe((next) => {
         const prev = this.view;
         const switched = prev.session !== next.session;
         this.view = next;
+        if (!next.session && (prev.session || next.connection === 'ended' && !first)) this.pendingTarget = undefined;
+        if ((first || switched) && next.session) this.followTarget();
         if (switched || next.room !== prev.room) {
           this.details = false;
           this.toast = '';
@@ -98,6 +116,7 @@ export class GtalkChatComponent implements OnInit, OnDestroy {
     else this.chat.closeConversation();
   }
   ngOnDestroy() {
+    this.destroyed = true;
     this.subscriptions.unsubscribe();
     clearTimeout(this.timer);
   }

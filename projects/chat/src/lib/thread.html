@@ -39,7 +39,7 @@
 <div class="threadBody">
   <div class="messagesScroll" #scroller (scroll)="scroll()" [attr.data-searching]="searching?'':null">
     <div class="messages" role="log" [attr.aria-label]="'پیام‌های '+room.name">
-      <div class="threadEmpty" *ngIf="!room.messages.length"><i gtIcon="chat-circle"></i>{{room.loading?'در حال دریافت پیام‌ها…':room.failed?'دریافت پیام‌ها انجام نشد.':'هنوز پیامی در این گفت‌وگو نیست.'}}
+      <div class="threadEmpty" *ngIf="!room.messages.length" role="status"><i [gtIcon]="room.failed?'wifi-slash':'chat-circle'"></i>{{room.loading?'در حال دریافت پیام‌ها…':room.failed?'دریافت پیام‌ها انجام نشد.':'هنوز پیامی در این گفت‌وگو نیست.'}}
         <button class="primary" *ngIf="room.failed && !room.loading" (click)="chat.openConversation(room.id)">تلاش دوباره</button></div>
       <button class="datePill" *ngIf="room.more" (click)="older()">پیام‌های قدیمی‌تر</button>
       <ng-container *ngIf="visible as rows">
@@ -61,9 +61,9 @@
               <button *ngIf="quote(m.replyTo) || m.quote as q" class="messageQuote" (click)="jump(q.id)"><strong>{{chat.name(q.sender)}}</strong><span>{{brief(q)}}</span></button>
               <ng-container *ngFor="let f of m.attachments">
                 <ng-container [ngSwitch]="fileType(f.type)">
-                  <button class="picture" *ngSwitchCase="'image'" (click)="image=f"><img [src]="f.url" [alt]="f.name"></button>
-                  <video *ngSwitchCase="'video'" controls playsinline preload="metadata" [src]="f.url"></video>
-                  <audio *ngSwitchCase="'audio'" controls preload="metadata" [src]="f.url"></audio>
+                  <button class="picture" *ngSwitchCase="'image'" (click)="image=f"><img loading="lazy" decoding="async" [src]="f.url" [alt]="f.name"></button>
+                  <video *ngSwitchCase="'video'" controls playsinline preload="none" [src]="f.url"></video>
+                  <audio *ngSwitchCase="'audio'" controls preload="none" [src]="f.url"></audio>
                   <a *ngSwitchDefault class="doc" [href]="f.url" [download]="f.name">
                     <i gtIcon="file-text"></i><span><bdi>{{f.name}}</bdi><small>{{size(f.size)}}</small></span><i gtIcon="download-simple"></i>
                   </a>
@@ -137,10 +137,11 @@
 <div class="dialogLayer" *ngIf="forwarding.length" (click)="forwarding=[]">
   <section class="dialog" role="dialog" aria-label="ارسال مجدد" (click)="$event.stopPropagation()">
     <header><i gtIcon="arrow-bend-up-left"></i><strong>ارسال مجدد</strong><button class="iconButton" aria-label="بستن" (click)="forwarding=[]"><i gtIcon="x"></i></button></header>
-    <input gtFocus class="field" placeholder="جست‌وجوی گفت‌وگو" [(ngModel)]="destination">
-    <div class="choices"><button *ngFor="let r of targets" class="choice" (click)="forward(r)">
+    <input gtFocus class="field" placeholder="جست‌وجوی گفت‌وگو" aria-label="جست‌وجوی مقصد" [(ngModel)]="destination" (ngModelChange)="targetLimit=40">
+    <div class="choices" *ngIf="targets as matches"><button *ngFor="let r of matches.items; trackBy:keyFor" class="choice" (click)="forward(r)">
       <span class="avatar_sm" [gtAvatar]="r" [saved]="r.kind==='saved'"></span>{{r.name}}</button>
-      <p *ngIf="!targets.length">گفت‌وگویی پیدا نشد.</p>
+      <button *ngIf="matches.more" class="choice" (click)="targetLimit=targetLimit+40">نمایش بیشتر</button>
+      <p *ngIf="!matches.items.length">گفت‌وگویی پیدا نشد.</p>
     </div>
   </section>
 </div>

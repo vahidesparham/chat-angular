@@ -9,18 +9,20 @@
     </div>
   </div>
   <div class="searchField"><i gtIcon="magnifying-glass"></i>
-    <input placeholder="جست‌وجو" aria-label="جست‌وجو در گفت‌وگوها و مخاطبان" autocomplete="off" maxlength="80" [(ngModel)]="query">
-    <button *ngIf="query" aria-label="پاک کردن جست‌وجو" (click)="query=''"><i gtIcon="x"></i></button>
+    <input placeholder="جست‌وجو" aria-label="جست‌وجو در گفت‌وگوها و مخاطبان" autocomplete="off" maxlength="80" [(ngModel)]="query" (ngModelChange)="resetScroll()">
+    <button *ngIf="query" aria-label="پاک کردن جست‌وجو" (click)="query='';resetScroll()"><i gtIcon="x"></i></button>
   </div>
 </div>
 <div class="chatTabs" role="tablist" aria-label="دسته‌بندی گفت‌وگوها">
-  <button *ngFor="let item of tabs" role="tab" [attr.aria-selected]="tab===item[0]" (click)="tab=item[0];query='';list.scrollTop=0">
+  <button *ngFor="let item of tabs; index as i" role="tab" [attr.aria-selected]="tab===item[0]" [tabIndex]="tab===item[0]?0:-1"
+    (keydown)="tabKey($event,i)" (click)="tab=item[0];query='';resetScroll()">
     {{item[1]}}<span *ngIf="item[0]==='unread' && chat.view.unread"><bdi>{{fa(chat.view.unread)}}</bdi></span>
   </button>
 </div>
-<div class="chatList" #list (scroll)="context=undefined">
-  <ng-container *ngIf="rooms as visible">
-    <button *ngFor="let r of visible;trackBy:keyFor" class="chatItem" [class.selectedChat]="active===r" [attr.aria-current]="active===r"
+<div class="chatList" #list (scroll)="onScroll()" role="tabpanel">
+  <ng-container *ngIf="windowed as visible">
+    <div [style.height.px]="visible.before" aria-hidden="true"></div>
+    <button *ngFor="let r of visible.items;trackBy:keyFor" class="chatItem" [class.selectedChat]="active===r" [attr.aria-current]="active===r"
       (click)="!context && chat.openConversation(r.id)" (gtContext)="showMenu($event,r)" aria-haspopup="menu">
       <span [gtAvatar]="r" [saved]="r.kind==='saved'"></span>
       <span class="chatItemContent">
@@ -35,7 +37,7 @@
           <span class="chatPreview">
             <ng-container *ngIf="r.typing; else normal">{{r.typing}} در حال نوشتن است…</ng-container>
             <ng-template #normal>
-              <ng-container *ngIf="chat.draft(r).text && active!==r;else latest"><b class="draftLabel">پیش‌نویس‌ </b>{{chat.draft(r).text}}</ng-container>
+              <ng-container *ngIf="active!==r && chat.draftText(r) as draft;else latest"><b class="draftLabel">پیش‌نویس‌ </b>{{draft}}</ng-container>
               <ng-template #latest><ng-container *ngIf="last(r) as m">{{m.sender===session.self.id && r.kind!=='saved'?'شما: ':r.kind==='group' && m.sender ? chat.name(m.sender)+'‌: ':''}}</ng-container><gt-text [links]="false" [text]="preview(r)"></gt-text></ng-template>
             </ng-template>
           </span>
@@ -43,12 +45,13 @@
         </span>
       </span>
     </button>
+    <div [style.height.px]="visible.after" aria-hidden="true"></div>
     <ng-container *ngIf="matchingPeople as people">
       <h3 class="sidebarSearchHeading" *ngIf="people.length">مخاطبان</h3>
       <button *ngFor="let p of people; trackBy:keyFor" class="choice" (click)="chat.openContact(p.id);query=''">
         <span [gtAvatar]="p" class="avatar_sm"></span>{{p.name}}
       </button>
-      <div class="listEmpty" *ngIf="!visible.length && !people.length" role="status"><i gtIcon="chats-circle"></i>{{query ? 'نتیجه‌ای پیدا نشد.' : tab==='unread' ? 'همهٔ پیام‌ها را خوانده‌اید.' : 'گفت‌وگویی در این بخش نیست.'}}</div>
+      <div class="listEmpty" *ngIf="!visible.total && !people.length" role="status"><i [gtIcon]="query?'magnifying-glass':tab==='unread'?'checks':'chats-circle'"></i>{{query ? 'نتیجه‌ای پیدا نشد.' : tab==='unread' ? 'همهٔ پیام‌ها را خوانده‌اید.' : 'گفت‌وگویی در این بخش نیست.'}}</div>
     </ng-container>
   </ng-container>
 </div>
@@ -70,12 +73,13 @@
   <section class="dialog" role="dialog" [attr.aria-label]="mode[1]" (click)="$event.stopPropagation()">
     <header><i [gtIcon]="mode[2]"></i><strong>{{mode[1]}}</strong><button class="iconButton" aria-label="بستن" (click)="dialog=undefined"><i gtIcon="x"></i></button></header>
     <input *ngIf="mode[0]!=='direct'" class="field" placeholder="نام" [(ngModel)]="roomName" maxlength="80">
-    <input gtFocus class="field" placeholder="جست‌وجوی مخاطب" [(ngModel)]="peopleSearch">
-    <div class="choices">
-      <button *ngFor="let p of contacts" class="choice" (click)="selectContact(p.id)">
+    <input gtFocus class="field" placeholder="جست‌وجوی مخاطب" aria-label="جست‌وجوی مخاطب" [(ngModel)]="peopleSearch" (ngModelChange)="contactLimit=40">
+    <div class="choices" *ngIf="contacts as results">
+      <button *ngFor="let p of results | slice:0:contactLimit;trackBy:keyFor" class="choice" (click)="selectContact(p.id)">
         <span [gtAvatar]="p" class="avatar_sm"></span>{{p.name}}<i *ngIf="selected.has(p.id)" gtIcon="check-circle"></i>
       </button>
-      <p *ngIf="!contacts.length">مخاطبی پیدا نشد.</p>
+      <button *ngIf="results.length>contactLimit" class="moreItems" (click)="contactLimit=contactLimit+40">مخاطبان بیشتر</button>
+      <p *ngIf="!results.length">مخاطبی پیدا نشد.</p>
     </div>
     <footer *ngIf="mode[0]!=='direct'"><button class="primary" [disabled]="!selected.size || !roomName.trim()" (click)="create()">ایجاد</button></footer>
   </section>
