@@ -20,7 +20,7 @@ const emptyInbox = () => ({
     busy: false,
     error: false,
 });
-/** Serialize reads with preference and receipt writes. SSE carries counts only. */
+/** Serialize reads with preference and receipt writes. The live stream carries counts only. */
 class LiveInbox {
     constructor(api, publish) {
         this.api = api;
@@ -104,6 +104,128 @@ class ApiError extends Error {
         this.retryAfter = retryAfter;
     }
 }
+/** One host path and one selected room. Never replay a command after send(). */
+class RoomSocket {
+    constructor(path, roomId, fallback) {
+        this.roomId = roomId;
+        this.fallback = fallback;
+        this.pending = new Map();
+        this.listeners = new Map();
+        this.ready = false;
+        this.closed = false;
+        this.opened = false;
+        this.seq = 0;
+        const url = new URL(path, location.origin);
+        if (url.origin !== location.origin)
+            throw Error('Invalid chat socket');
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        const socket = (this.socket = new WebSocket(url.href));
+        this.timer = window.setTimeout(() => this.fail(), 16000);
+        socket.onopen = () => {
+            clearTimeout(this.timer);
+            this.timer = window.setTimeout(() => this.fail(), 62000);
+        };
+        socket.onmessage = ({ data }) => {
+            var _a, _b, _c;
+            if (this.closed)
+                return;
+            let frame;
+            try {
+                frame = JSON.parse(data);
+            }
+            catch (_d) {
+                return this.fail();
+            }
+            if (typeof (frame === null || frame === void 0 ? void 0 : frame.event) === 'string') {
+                if (frame.event === 'ready') {
+                    clearTimeout(this.timer);
+                    this.ready = this.opened = true;
+                }
+                if (['revoked', 'reauth', 'offline'].includes(frame.event))
+                    this.ready = false;
+                (_a = this.listeners.get(frame.event)) === null || _a === void 0 ? void 0 : _a((_b = frame.data) !== null && _b !== void 0 ? _b : {});
+                return;
+            }
+            const request = this.pending.get(frame === null || frame === void 0 ? void 0 : frame.id);
+            if (!request)
+                return;
+            this.pending.delete(frame.id);
+            clearTimeout(request.timer);
+            if (frame.ok === true)
+                request.resolve(frame.data);
+            else
+                request.reject(new ApiError(frame.status || 503, frame.code || 'CHAT_REQUEST_FAILED', frame.retryAfter));
+            if (frame.status === 401)
+                (_c = this.listeners.get('reauth')) === null || _c === void 0 ? void 0 : _c({});
+        };
+        // A failed HTTP Upgrade produces error then close. Only handle close once.
+        socket.onclose = ({ code }) => {
+            var _a, _b;
+            if (this.closed)
+                return;
+            if (code === 4403)
+                (_a = this.listeners.get('revoked')) === null || _a === void 0 ? void 0 : _a({});
+            else if (code === 4401)
+                (_b = this.listeners.get('reauth')) === null || _b === void 0 ? void 0 : _b({});
+            else
+                this.fail();
+        };
+    }
+    on(name, handler) {
+        this.listeners.set(name, handler);
+    }
+    request(path, body) {
+        if (!this.ready || this.closed || this.socket.readyState !== WebSocket.OPEN)
+            return;
+        const match = /^\/conversations\/([^/]+)\/(messages|read|typing)$/.exec(path);
+        if (path !== '/presence' && (!match || match[1] !== this.roomId))
+            return;
+        const action = !match ? 'presence' : match[2] === 'messages' ? 'send' : match[2];
+        if (this.pending.size >= 8 || this.socket.bufferedAmount > 131072)
+            return Promise.reject(new ApiError(429, 'CHAT_RATE_LIMITED', 1));
+        const id = String(++this.seq);
+        const frame = JSON.stringify({ id, action, roomId: match === null || match === void 0 ? void 0 : match[1], body });
+        return new Promise((resolve, reject) => {
+            const timer = window.setTimeout(() => {
+                this.pending.delete(id);
+                reject(new ApiError(504, 'CHAT_ACK_TIMEOUT'));
+                this.fail();
+            }, 25000);
+            this.pending.set(id, { timer, resolve: value => resolve(value), reject });
+            try {
+                this.socket.send(frame);
+            }
+            catch (_a) {
+                this.fail();
+            }
+        });
+    }
+    fail() {
+        var _a;
+        if (this.closed)
+            return;
+        this.close();
+        if (!this.opened)
+            this.fallback();
+        else
+            (_a = this.onerror) === null || _a === void 0 ? void 0 : _a.call(this);
+    }
+    close() {
+        if (this.closed)
+            return;
+        this.closed = true;
+        clearTimeout(this.timer);
+        this.socket.onopen = this.socket.onmessage = this.socket.onclose = null;
+        this.socket.close();
+        this.listeners.clear();
+        for (const request of this.pending.values()) {
+            clearTimeout(request.timer);
+            request.reject(new ApiError(503, 'CHAT_ACK_INTERRUPTED'));
+        }
+        this.pending.clear();
+    }
+}
+
 function segment(id) {
     if (typeof id !== 'string' || !/^[\w-][\w.-]{0,127}$/.test(id))
         throw Error('Invalid chat identifier');
@@ -116,6 +238,8 @@ class LiveApi {
     constructor(endpoint, expired) {
         this.expired = expired;
         this.path = '';
+        this.websocket = false;
+        this.retrySocketAt = 0;
         this.requests = new Set();
         this.closed = false;
         const base = new URL(endpoint, location.origin);
@@ -126,11 +250,12 @@ class LiveApi {
     }
     start(context) {
         return __awaiter(this, void 0, void 0, function* () {
-            const { path, organizationId } = yield this.request('/connect', context);
+            const { path, organizationId, websocket } = yield this.request('/connect', context);
             if (!organizationId || typeof path !== 'string' || !path.startsWith(this.base + '/') ||
                 !/^[a-z0-9_-]+$/i.test(path.slice(this.base.length + 1)))
                 throw Error('Invalid session path');
             this.path = path;
+            this.websocket = websocket === true;
             const me = yield this.identity();
             if (me.organizationId !== organizationId || !me.userId)
                 throw Error('Invalid chat scope');
@@ -145,11 +270,36 @@ class LiveApi {
             throw Error('Invalid chat path');
         return (this.path || this.base) + path;
     }
-    request(path, body) {
+    events(roomId, fallback) {
         var _a;
+        const query = roomId ? '?roomId=' + segment(roomId) : '';
+        (_a = this.socket) === null || _a === void 0 ? void 0 : _a.close();
+        this.socket = undefined;
+        if (this.websocket && typeof WebSocket !== 'undefined' && Date.now() >= this.retrySocketAt) {
+            try {
+                const socket = new RoomSocket(this.url('/ws' + query), roomId, () => {
+                    if (this.closed || socket !== this.socket)
+                        return;
+                    this.retrySocketAt = Date.now() + 120000;
+                    fallback();
+                });
+                this.socket = socket;
+                return socket;
+            }
+            catch (_b) {
+                this.retrySocketAt = Date.now() + 120000;
+            }
+        }
+        return new EventSource(this.url('/conversations/events' + query));
+    }
+    request(path, body) {
+        var _a, _b;
         return __awaiter(this, void 0, void 0, function* () {
             if (this.closed)
                 throw Error('Closed');
+            const command = body && ((_a = this.socket) === null || _a === void 0 ? void 0 : _a.request(path, body));
+            if (command)
+                return command;
             const control = new AbortController();
             this.requests.add(control);
             const file = body instanceof File ? body : undefined;
@@ -182,7 +332,7 @@ class LiveApi {
                 if (this.closed)
                     throw Error('Closed');
                 if (!result.ok || !(payload === null || payload === void 0 ? void 0 : payload.ok)) {
-                    const delay = (_a = result.headers) === null || _a === void 0 ? void 0 : _a.get('Retry-After');
+                    const delay = (_b = result.headers) === null || _b === void 0 ? void 0 : _b.get('Retry-After');
                     const seconds = delay && !/^\d+$/.test(delay) ? Math.ceil((Date.parse(delay) - Date.now()) / 1000) : Number(delay);
                     throw new ApiError(result.ok && !payload ? 502 : result.status, (payload === null || payload === void 0 ? void 0 : payload.code) || 'CHAT_REQUEST_FAILED', seconds || 0);
                 }
@@ -195,9 +345,11 @@ class LiveApi {
         });
     }
     close() {
+        var _a;
         if (this.closed)
             return;
         this.closed = true;
+        (_a = this.socket) === null || _a === void 0 ? void 0 : _a.close();
         for (const request of this.requests)
             request.abort();
         if (this.path)
@@ -888,6 +1040,8 @@ class LiveChat {
                 }
             }
             catch (e) {
+                if (this.current !== room)
+                    return;
                 if (e instanceof ApiError && e.status === 409)
                     this.scheduleRoom();
                 else if (throttled(e)) {
@@ -959,7 +1113,11 @@ class LiveChat {
         (_a = this.source) === null || _a === void 0 ? void 0 : _a.close();
         this.lastReady = 0;
         const room = this.current;
-        const source = (this.source = new EventSource(this.api.url('/conversations/events' + (room ? '?roomId=' + encodeURIComponent(room.id) : ''))));
+        const source = this.api.events(room === null || room === void 0 ? void 0 : room.id, () => {
+            if (this.source === source && !this.api.closed)
+                this.listen(true);
+        });
+        this.source = source;
         // The host sends a notification count every five seconds, even in a quiet room.
         // A suspended or half-open connection may never fire EventSource.onerror.
         clearTimeout(this.watchdog);
@@ -975,6 +1133,15 @@ class LiveChat {
         };
         this.watchdog = window.setTimeout(watch, 30000);
         const on = (name, handler) => {
+            if (source instanceof RoomSocket) {
+                source.on(name, data => {
+                    if (this.source !== source || this.api.closed)
+                        return;
+                    this.lastEvent = Date.now();
+                    handler(data);
+                });
+                return;
+            }
             source.addEventListener(name, (event) => {
                 if (this.source !== source || this.api.closed)
                     return;
@@ -994,15 +1161,14 @@ class LiveChat {
             this.inbox.refresh();
             this.lastReady = Date.now();
             this.hooks.connected(true);
-            // Opening the room has already started a snapshot. Reconcile after
-            // reconnect or a slow handshake, without duplicating every initial read.
-            if (Date.now() - this.lastList > 3000)
+            // Reconcile changes between the initial HTTP snapshot and the live subscription.
+            if (recovering || Date.now() - this.lastList > 3000)
                 this.scheduleList();
             if (recovering && room) {
                 void this.members(room);
                 void this.pins(room).catch(() => { });
             }
-            if (room && (recovering || (!this.info(room).loading && Date.now() - this.lastSync > 3000)))
+            if (room)
                 this.scheduleRoom();
         });
         on('revoked', () => this.hooks.revoked());
@@ -1075,7 +1241,7 @@ class LiveChat {
         source.onerror = () => {
             if (this.source !== source)
                 return;
-            // The API intentionally rotates healthy streams after 85–95 seconds.
+            // A long-lived stream can rotate during renewal. Recheck identity before resuming.
             if (this.lastReady && Date.now() - this.lastReady >= 80000 && navigator.onLine) {
                 this.lastReady = 0;
                 source.close();

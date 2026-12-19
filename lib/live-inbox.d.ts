@@ -1,7 +1,7 @@
 import { ChatNotificationState } from './chat.models';
 import { LiveApi } from './live-api';
 export declare const emptyInbox: () => ChatNotificationState;
-/** Serialize reads with preference and receipt writes. SSE carries counts only. */
+/** Serialize reads with preference and receipt writes. The live stream carries counts only. */
 export declare class LiveInbox {
     private api;
     private publish;

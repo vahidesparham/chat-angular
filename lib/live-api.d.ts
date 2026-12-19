@@ -1,3 +1,5 @@
+import { RoomSocket } from './live-socket';
+export { ApiError } from './live-socket';
 import { ChatRoom, Presence } from './chat.models';
 export interface FileInfo {
     id: string;
@@ -94,11 +96,6 @@ export interface Hits {
     }[];
     previous?: string;
 }
-export declare class ApiError extends Error {
-    status: number;
-    retryAfter: number;
-    constructor(status: number, code: string, retryAfter?: number);
-}
 export declare function segment(id: string): string;
 export declare const route: (r: ChatRoom) => string;
 export declare const postHeaders: {
@@ -110,6 +107,9 @@ export declare class LiveApi {
     private expired;
     private base;
     private path;
+    private socket?;
+    private websocket;
+    private retrySocketAt;
     private requests;
     closed: boolean;
     constructor(endpoint: string, expired: () => void);
@@ -132,6 +132,7 @@ export declare class LiveApi {
         };
     }>;
     url(path: string): string;
+    events(roomId: string | undefined, fallback: () => void): RoomSocket | EventSource;
     request<T = unknown>(path: string, body?: object): Promise<T>;
     close(): void;
 }
