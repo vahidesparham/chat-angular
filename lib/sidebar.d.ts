@@ -1,0 +1,62 @@
+import { ElementRef } from '@angular/core';
+import { ChatRoom, ChatSession, Presence } from './chat.models';
+import { GtalkChatService } from './chat.service';
+import * as i0 from "@angular/core";
+declare type ComposeMode = readonly ['direct' | 'group' | 'channel', string, string];
+export declare class SidebarComponent {
+    chat: GtalkChatService;
+    session: ChatSession;
+    active: ChatRoom | null;
+    list: ElementRef<HTMLElement>;
+    tabs: string[][];
+    modes: readonly [readonly ["direct", "چت شخصی", "chat-circle"], readonly ["group", "گروه جدید", "users"], readonly ["channel", "کانال جدید", "megaphone"]];
+    statuses: Presence[];
+    labels: Record<Presence, string>;
+    tab: string;
+    query: string;
+    menu?: 'presence' | 'compose';
+    context?: {
+        event: MouseEvent;
+        room: ChatRoom;
+    };
+    dialog?: ComposeMode;
+    peopleSearch: string;
+    selected: Set<string>;
+    roomName: string;
+    fa: (value: number) => string;
+    keyFor: (_: number, entry: {
+        id: string;
+    }) => string;
+    constructor(chat: GtalkChatService);
+    contactLimit: number;
+    private cachedContacts?;
+    private cachedRooms?;
+    private previousActive?;
+    private static readonly rowHeight;
+    private start;
+    private count;
+    onScroll(): void;
+    tabKey(event: KeyboardEvent, index: number): void;
+    resetScroll(): void;
+    ngAfterViewChecked(): void;
+    get windowed(): {
+        before: number;
+        after: number;
+        items: ChatRoom[];
+        total: number;
+    };
+    get rooms(): ChatRoom[];
+    get matchingPeople(): import("./chat.models").ChatPerson[];
+    get contacts(): import("./chat.models").ChatPerson[];
+    last(room: ChatRoom): import("./chat.models").ChatMessage | undefined;
+    preview(room: ChatRoom): string;
+    stamp(ms: number): string;
+    showMenu(event: MouseEvent, room: ChatRoom): void;
+    compose(mode: ComposeMode): void;
+    selectContact(id: string): void;
+    create(): void;
+    esc(e: Event): void;
+    static ɵfac: i0.ɵɵFactoryDeclaration<SidebarComponent, never>;
+    static ɵcmp: i0.ɵɵComponentDeclaration<SidebarComponent, "aside[gtSidebar]", never, { "session": "session"; "active": "active"; }, {}, never, never, false>;
+}
+export {};

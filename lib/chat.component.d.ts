@@ -1,0 +1,40 @@
+import { ChangeDetectorRef, EventEmitter, OnDestroy, OnInit } from '@angular/core';
+import { Assets } from './ui';
+import { GtalkChatService } from './chat.service';
+import { ChatCallRequest, ChatConnection, ChatTarget, GtalkChatConfig, GtalkChatTheme } from './chat.models';
+import * as i0 from "@angular/core";
+export declare class GtalkChatComponent implements OnInit, OnDestroy {
+    chat: GtalkChatService;
+    private assets;
+    private cd;
+    private config;
+    theme: GtalkChatTheme;
+    initialRoomId?: string;
+    set target(value: ChatTarget | null | undefined);
+    roomChange: EventEmitter<string | null>;
+    unreadCountChange: EventEmitter<number>;
+    connectionChange: EventEmitter<ChatConnection>;
+    sessionEnded: EventEmitter<void>;
+    retry: EventEmitter<void>;
+    callRequest: EventEmitter<ChatCallRequest>;
+    view: import("./chat.service").ChatView;
+    details: boolean;
+    toast: string;
+    systemDark: boolean;
+    readonly background: {
+        '--gtalk-classic': string;
+        '--gtalk-night': string;
+        '--gtalk-pattern': string;
+    };
+    private subscriptions;
+    private pendingTarget?;
+    private destroyed;
+    private followTarget;
+    private timer?;
+    constructor(chat: GtalkChatService, assets: Assets, cd: ChangeDetectorRef, config: GtalkChatConfig);
+    ngOnInit(): void;
+    back(): void;
+    ngOnDestroy(): void;
+    static ɵfac: i0.ɵɵFactoryDeclaration<GtalkChatComponent, never>;
+    static ɵcmp: i0.ɵɵComponentDeclaration<GtalkChatComponent, "gtalk-chat", never, { "theme": "theme"; "initialRoomId": "initialRoomId"; "target": "target"; }, { "roomChange": "roomChange"; "unreadCountChange": "unreadCountChange"; "connectionChange": "connectionChange"; "sessionEnded": "sessionEnded"; "retry": "retry"; "callRequest": "callRequest"; }, never, never, false>;
+}
