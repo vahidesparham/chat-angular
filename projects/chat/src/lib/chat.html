@@ -2,6 +2,7 @@
   <div class="page">
     <div class="workspace" [attr.data-info-open]="details" [attr.data-chat-open]="!!view.room">
       <ng-container *ngIf="view.session as session; else status">
+        <span *ngIf="view.connection==='offline'" class="connectionWarning" role="status">ارتباط قطع شده، در حال اتصال دوباره…</span>
         <ng-container *ngFor="let current of [session]">
           <aside gtSidebar class="sidebar" [session]="current" [active]="view.room" aria-label="گفت‌وگوها"></aside>
           <ng-container *ngIf="view.room as selected; else idle">

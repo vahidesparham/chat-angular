@@ -24,8 +24,8 @@
       </div>
     </div>
     <div class="threadSearch" *ngIf="searching">
-      <div class="threadSearchField"><i gtIcon="magnifying-glass"></i><input gtFocus placeholder="جست‌وجو در پیام‌ها" aria-label="جست‌وجو در تاریخچهٔ گفتگو" [(ngModel)]="query"></div>
-      <button class="iconButton" aria-label="بستن جست‌وجو" (click)="searching=false;query=''"><i gtIcon="x"></i></button>
+      <div class="threadSearchField"><i gtIcon="magnifying-glass"></i><input gtFocus maxlength="120" placeholder="جست‌وجو در پیام‌ها" aria-label="جست‌وجو در تاریخچهٔ گفتگو" [ngModel]="query" (ngModelChange)="search($event)"></div>
+      <button class="iconButton" aria-label="بستن جست‌وجو" (click)="searching=false;search('')"><i gtIcon="x"></i></button>
     </div>
   </header>
   <ng-container *ngIf="!searching">
@@ -39,7 +39,9 @@
 <div class="threadBody">
   <div class="messagesScroll" #scroller (scroll)="scroll()" [attr.data-searching]="searching?'':null">
     <div class="messages" role="log" [attr.aria-label]="'پیام‌های '+room.name">
-      <div class="threadEmpty" *ngIf="!room.messages.length"><i gtIcon="chat-circle"></i>هنوز پیامی در این گفت‌وگو نیست.</div>
+      <div class="threadEmpty" *ngIf="!room.messages.length"><i gtIcon="chat-circle"></i>{{room.loading?'در حال دریافت پیام‌ها…':room.failed?'دریافت پیام‌ها انجام نشد.':'هنوز پیامی در این گفت‌وگو نیست.'}}
+        <button class="primary" *ngIf="room.failed && !room.loading" (click)="chat.openConversation(room.id)">تلاش دوباره</button></div>
+      <button class="datePill" *ngIf="room.more" (click)="older()">پیام‌های قدیمی‌تر</button>
       <ng-container *ngIf="visible as rows">
         <ng-container *ngFor="let m of rows; index as idx; trackBy:keyFor">
           <div class="datePill" *ngIf="!idx || day(m.sentAt)!==day(rows[idx-1].sentAt)">{{day(m.sentAt)}}</div>
@@ -56,7 +58,7 @@
               (dblclick)="!selecting.size && react(m,'❤️')">
               <strong class="author" *ngIf="room.kind==='group' && m.sender!==session.self.id">{{chat.name(m.sender)}}</strong>
               <div *ngIf="m.forwardedFrom" class="forwardedAuthor"><i gtIcon="arrow-bend-up-left"></i>ارسال‌شده از {{m.forwardedFrom}}</div>
-              <button *ngIf="quote(m.replyTo) as q" class="messageQuote" (click)="jump(q.id)"><strong>{{chat.name(q.sender)}}</strong><span>{{brief(q)}}</span></button>
+              <button *ngIf="quote(m.replyTo) || m.quote as q" class="messageQuote" (click)="jump(q.id)"><strong>{{chat.name(q.sender)}}</strong><span>{{brief(q)}}</span></button>
               <ng-container *ngFor="let f of m.attachments">
                 <ng-container [ngSwitch]="fileType(f.type)">
                   <button class="picture" *ngSwitchCase="'image'" (click)="image=f"><img [src]="f.url" [alt]="f.name"></button>
@@ -73,7 +75,7 @@
                   [title]="names(r.value)" [attr.aria-label]="r.key+' '+names(r.value)" (click)="react(m,r.key)">
                   <span class="reactionEmoji"><gt-emoji [symbol]="r.key"></gt-emoji></span>
                   <span *ngIf="chat.person(r.value[0]) as p" [gtAvatar]="p" class="reactionAvatar"></span>
-                  <small *ngIf="r.value.length>1">{{fa(r.value.length)}}</small>
+                  <small *ngIf="(m.reactionCounts?.[r.key] || r.value.length)>1">{{fa(m.reactionCounts?.[r.key] || r.value.length)}}</small>
                 </button>
                 <span class="messageTime">
                   <i gtIcon="push-pin" *ngIf="m.pinned"></i><small *ngIf="m.edited">ویرایش‌شده</small>
@@ -85,18 +87,21 @@
           </div>
         </ng-container>
       </ng-container>
+      <button class="datePill" *ngIf="room.newer" (click)="older('newer')">پیام‌های جدیدتر</button>
     </div>
   </div>
   <div class="threadSearchResults" *ngIf="searching">
     <ul class="searchResults" *ngIf="results as matches">
       <li *ngFor="let m of matches; trackBy:keyFor"><button (click)="jump(m.id)">
-        <strong>{{chat.name(m.sender)}}</strong><time>{{day(m.sentAt)}} · {{time(m.sentAt)}}</time>
+        <strong>{{m.senderName || chat.name(m.sender)}}</strong><time>{{day(m.sentAt)}} · {{time(m.sentAt)}}</time>
         <span>{{brief(m)}}</span></button></li>
-      <li *ngIf="query && !matches.length" class="searchNotice">پیامی پیدا نشد.</li>
+      <li *ngIf="pending" class="searchNotice">در حال جست‌وجو…</li>
+      <li *ngIf="nextSearch && !pending"><button (click)="loadResults()">نتایج بیشتر</button></li>
+      <li *ngIf="query && !matches.length && !pending" class="searchNotice">{{chat.onlineMode && query.trim().length<2?'حداقل دو حرف بنویسید.':'پیامی پیدا نشد.'}}</li>
     </ul>
   </div>
 </div>
-<button *ngIf="away && !searching" class="iconButton down" title="آخرین پیام" aria-label="آخرین پیام" (click)="bottom()"><i gtIcon="arrow-down"></i></button>
+<button *ngIf="(away || room.newer) && !searching" class="iconButton down" title="آخرین پیام" aria-label="آخرین پیام" (click)="latest()"><i gtIcon="arrow-down"></i></button>
 <div class="threadBottom" gtComposer [room]="room" (sent)="bottom()" [hidden]="!!selecting.size || searching"></div>
 <div *ngIf="selecting.size" class="threadBottom">
   <div class="channelFooter">

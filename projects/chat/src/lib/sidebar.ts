@@ -55,15 +55,14 @@ export class SidebarComponent {
   }
   get contacts() {
     const term = normalize(this.peopleSearch);
-    return this.session.contacts.filter(
-      (p) =>
-        normalize(p.name).includes(term) &&
-        (this.session.capabilities?.createRooms ||
-          this.session.rooms.some((r) => r.kind === 'direct' && r.members.includes(p.id)))
-    );
+    if (this.session.capabilities?.createRooms)
+      return this.session.contacts.filter((p) => normalize(p.name).includes(term));
+    const allowed = new Set(this.session.rooms.filter((r) => r.kind === 'direct').flatMap((r) => r.members));
+    return this.session.contacts.filter((p) => allowed.has(p.id) && normalize(p.name).includes(term));
   }
   last(room: ChatRoom) {
-    return room.messages[room.messages.length - 1];
+    const last = room.messages[room.messages.length - 1];
+    return this.chat.onlineMode && room.preview?.id !== last?.id ? room.preview : last;
   }
   preview(room: ChatRoom) {
     const msg = this.last(room);

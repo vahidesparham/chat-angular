@@ -40,7 +40,7 @@ export function roomStatus(room: ChatRoom) {
   if (room.typing) return room.typing + ' در حال نوشتن است…';
   if (room.kind === 'saved') return 'فضای شخصی شما';
   if (room.kind === 'direct') return presenceLabels[room.presence || 'offline'];
-  return fa(room.members.length) + ' عضو';
+  return fa(room.memberCount ?? room.members.length) + ' عضو';
 }
 export function sizeLabel(bytes: number) {
   return bytes >= 1048576

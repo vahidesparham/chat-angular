@@ -1,10 +1,13 @@
 {
   "name": "gtalk-angular-workspace",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "scripts": {
     "package": "ng-packagr -p projects/chat/ng-package.json -c projects/chat/tsconfig.lib.json",
     "bundle": "npm run package && npm pack ./dist/chat --pack-destination dist",
+    "verify:consumer": "node scripts/verify-consumer.mjs",
+    "test:chat": "node tests/session.mjs",
+    "test:demo": "node tests/demo.mjs",
     "prestart": "npm run package",
     "start": "ng serve demo --port 4200 --host localhost",
     "watch:chat": "npm run package -- --watch"

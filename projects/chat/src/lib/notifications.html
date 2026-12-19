@@ -1,0 +1,65 @@
+<ng-container *ngIf="chat.notifications$ | async as inbox">
+  <ng-container *ngIf="inbox.available">
+    <button
+      #trigger
+      type="button"
+      class="trigger"
+      [attr.aria-expanded]="open"
+      [attr.aria-label]="'اعلان‌های چت، '+fa(inbox.unread)+' خوانده‌نشده'"
+      (click)="toggle()"
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.7"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M18 9a6 6 0 0 0-12 0c0 6-2.5 6-2.5 8h17C20.5 15 18 15 18 9M10 20a2.5 2.5 0 0 0 4 0" />
+      </svg>
+      <span *ngIf="inbox.unread" class="badge" dir="ltr">{{inbox.unread > 99 ? '۹۹+' : fa(inbox.unread)}}</span>
+    </button>
+    <section *ngIf="open" aria-label="اعلان‌های چت" [attr.aria-busy]="inbox.busy">
+      <div class="head">
+        <strong>اعلان‌های چت</strong><small *ngIf="inbox.unread">{{fa(inbox.unread)}} خوانده‌نشده</small>
+        <button type="button" class="close" aria-label="بستن اعلان‌ها" (click)="close()">×</button>
+      </div>
+      <div class="status" *ngIf="inbox.error" role="alert">
+        دریافت یا ثبت اعلان انجام نشد.
+        <button type="button" (click)="chat.refreshNotifications()">تلاش دوباره</button>
+      </div>
+      <div class="status" *ngIf="!inbox.error && !inbox.items.length" role="status">
+        {{inbox.busy ? 'در حال دریافت…' : 'اعلانی ندارید.'}}
+      </div>
+      <div class="list" *ngIf="inbox.items.length">
+        <button
+          type="button"
+          class="item"
+          *ngFor="let item of inbox.items; trackBy:track"
+          [class.fresh]="!item.seenAt"
+          (click)="select(item)"
+        >
+          <span class="icon" aria-hidden="true"
+            >{{item.kind === 'mention' ? '@' : item.kind === 'review' ? 'i' : '…'}}</span
+          >
+          <span class="text"
+            ><bdi>{{title(item)}}</bdi><small *ngIf="item.roomId">{{labels[item.kind]}}</small></span
+          >
+          <time [attr.datetime]="item.sentAt">{{stamp(item)}}</time>
+          <span *ngIf="!item.seenAt" class="dot" role="img" aria-label="خوانده‌نشده"></span>
+        </button>
+      </div>
+      <label
+        ><input
+          type="checkbox"
+          [checked]="inbox.enabled"
+          (change)="chat.setNotificationsEnabled($any($event.target).checked)"
+          [disabled]="inbox.busy"
+        />
+        دریافت اعلان‌های جدید</label
+      >
+    </section>
+  </ng-container>
+</ng-container>

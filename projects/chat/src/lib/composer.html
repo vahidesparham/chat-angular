@@ -13,7 +13,7 @@
             (click)="popup=popup==='emoji'?undefined:'emoji'"><i gtIcon="smiley"></i></button>
           <div class="emojiPanel" *ngIf="popup==='emoji'"><gt-picker [recent]="recent" (pick)="insert($event)"></gt-picker></div>
         </div>
-        <textarea #field aria-label="متن پیام" placeholder="پیام بنویسید…" [value]="draft.text" maxlength="5000"
+        <textarea #field aria-label="متن پیام" placeholder="پیام بنویسید…" [value]="draft.text" maxlength="5000" [readOnly]="sending" (blur)="chat.typing(room,false)"
           [attr.dir]="draft.text ? 'auto' : 'rtl'" rows="1" (paste)="paste($event)" (input)="input($event)" (keydown)="key($event)"></textarea>
         <div class="contextMenu attachmentMenu" *ngIf="!editing" (gtDismiss)="popup==='attach' && (popup=undefined)">
           <button class="iconButton" aria-label="پیوست" title="پیوست" (click)="popup=popup==='attach'?undefined:'attach'"><i gtIcon="paperclip"></i></button>
@@ -30,7 +30,7 @@
       </div>
     </div>
     <button *ngIf="draft.text.trim() || editing;else record" class="iconButton sendButton" [class.save]="editing"
-      [disabled]="!draft.text.trim()" [attr.aria-label]="editing?'ذخیرهٔ ویرایش':'ارسال پیام'" (click)="send()">
+      [disabled]="sending || !draft.text.trim()" [attr.aria-label]="editing?'ذخیرهٔ ویرایش':'ارسال پیام'" (click)="send()">
       <i [gtIcon]="editing?'check':'paper-plane-right'"></i></button>
     <ng-template #record><gt-recorder class="recorder" (recorded)="addFiles([$event])"></gt-recorder></ng-template>
   </div>
@@ -49,8 +49,8 @@
           </div>
         </div>
       </div>
-      <input gtFocus class="field" placeholder="توضیحات" maxlength="5000" [(ngModel)]="draft.text" (keydown.enter)="send()">
-      <footer><button class="primary" (click)="send()">ارسال</button></footer>
+      <input gtFocus class="field" placeholder="توضیحات" maxlength="5000" [readOnly]="sending" [(ngModel)]="draft.text" (keydown.enter)="send()">
+      <footer><button class="primary" [disabled]="sending" (click)="send()">{{sending?'در حال ارسال…':'ارسال'}}</button></footer>
     </section>
   </div>
 </ng-template>

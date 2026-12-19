@@ -14,13 +14,7 @@ import {
 import { Subscription } from 'rxjs';
 import { Assets } from './ui';
 import { GtalkChatService } from './chat.service';
-import {
-  ChatCallRequest,
-  ChatConnection,
-  GtalkChatConfig,
-  GtalkChatTheme,
-  GTALK_CHAT_CONFIG,
-} from './chat.models';
+import { ChatCallRequest, ChatConnection, GtalkChatConfig, GtalkChatTheme, GTALK_CHAT_CONFIG } from './chat.models';
 
 @Component({
   selector: 'gtalk-chat',
@@ -77,7 +71,12 @@ export class GtalkChatComponent implements OnInit, OnDestroy {
         if (first || switched || prev.unread !== next.unread) this.unreadCountChange.emit(next.unread);
         if (first || switched || prev.room !== next.room) this.roomChange.emit(next.room?.id || null);
         if (first || prev.connection !== next.connection) this.connectionChange.emit(next.connection);
-        if (!first && next.connection === 'ended' && prev.connection !== 'ended') this.sessionEnded.emit();
+        if (
+          !first &&
+          ((next.connection === 'ended' && prev.connection !== 'ended') ||
+            (prev.session && !next.session && next.connection === 'offline'))
+        )
+          this.sessionEnded.emit();
         first = false;
         this.cd.markForCheck();
       })

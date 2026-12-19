@@ -1,6 +1,6 @@
 {
   "name": "@gtalk/chat-angular",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Embeddable RTL organization chat for Angular 14",
   "license": "SEE LICENSE IN NOTICE.md",
   "sideEffects": false,

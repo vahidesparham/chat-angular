@@ -1,4 +1,4 @@
-import { Component, EventEmitter, OnDestroy, Output } from '@angular/core';
+import { ChangeDetectorRef, Component, EventEmitter, OnDestroy, Output } from '@angular/core';
 import { GtalkChatService } from './chat.service';
 import { fa } from './display';
 
@@ -29,7 +29,10 @@ export class RecorderComponent implements OnDestroy {
   private wait?: ReturnType<typeof setTimeout>;
   private clock?: ReturnType<typeof setInterval>;
   private generation = 0;
-  constructor(private chat: GtalkChatService) {}
+  constructor(
+    private chat: GtalkChatService,
+    private cd: ChangeDetectorRef
+  ) {}
   get label() {
     return 'برای ضبط ' + (this.video ? 'ویدیو' : 'صدا') + ' نگه دارید، برای تغییر حالت کلیک کنید';
   }
@@ -53,6 +56,7 @@ export class RecorderComponent implements OnDestroy {
   }
   async capture(id: number) {
     this.status = 'در انتظار دسترسی…';
+    this.cd.markForCheck();
     try {
       if (!window.MediaRecorder) throw new Error();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: this.video });
@@ -84,8 +88,10 @@ export class RecorderComponent implements OnDestroy {
       recorder.start();
       this.status = this.video ? 'در حال ضبط ویدیو' : 'در حال ضبط صدا';
       this.seconds = 0;
+      this.cd.markForCheck();
       this.clock = setInterval(() => {
         if (++this.seconds >= 300) this.release();
+        this.cd.markForCheck();
       }, 1000);
     } catch {
       if (id === this.generation) {
@@ -109,6 +115,7 @@ export class RecorderComponent implements OnDestroy {
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = undefined;
     this.status = '';
+    this.cd.markForCheck();
     this.recorder = undefined;
   }
   cancel() {

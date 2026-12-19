@@ -29,19 +29,21 @@ import { fileType, presenceLabels, roomStatus, sizeLabel } from './display';
         <ul *ngIf="tab==='اعضا'" class="memberList">
           <li *ngFor="let id of room.members">
             <ng-container *ngIf="chat.person(id) as p">
-              <button class="memberIdentity" (click)="id!==chat.selfId && chat.openContact(id) && close.emit()">
+              <button class="memberIdentity" [disabled]="!canContact(id)" (click)="chat.openContact(id) && close.emit()">
                 <span [gtAvatar]="p" class="avatar_sm"></span>
                 <span><strong>{{p.name}}{{id===chat.selfId?' (شما)':''}}</strong><small>{{labels[p.presence || 'offline']}}</small></span>
               </button>
             </ng-container>
           </li>
         </ul>
+        <button class="moreItems" *ngIf="tab==='اعضا' && room.nextMember" (click)="chat.fetchMembers(room)">نمایش اعضای بیشتر</button>
         <ng-container *ngIf="tab!=='اعضا'">
           <a *ngFor="let file of files" class="doc" [href]="file.url" [download]="file.name">
             <img *ngIf="type(file.type)==='image'; else doc" [src]="file.url" alt=""><ng-template #doc><i gtIcon="file-text"></i></ng-template>
             <span><bdi>{{file.name}}</bdi><small>{{size(file.size)}}</small></span><i gtIcon="download-simple"></i>
           </a>
-          <div class="detailsEmpty" *ngIf="!files.length"><i gtIcon="images"></i>هنوز موردی در این بخش نیست.</div>
+          <button class="moreItems" *ngIf="room.olderFiles?.media || room.olderFiles?.files" (click)="chat.fetchFiles(room,true)">نمایش پیوست‌های قدیمی‌تر</button>
+          <div class="detailsEmpty" *ngIf="!files.length && !room.olderFiles?.media && !room.olderFiles?.files"><i gtIcon="images"></i>هنوز موردی در این بخش نیست.</div>
         </ng-container>
       </div>
     </div>
@@ -57,15 +59,23 @@ export class DetailsComponent {
   size = sizeLabel;
   type = fileType;
   constructor(public chat: GtalkChatService) {}
+  canContact(id: string) {
+    return (
+      id !== this.chat.selfId &&
+      (!this.chat.onlineMode || this.chat.session?.rooms.some((r) => r.kind === 'direct' && r.members.includes(id)))
+    );
+  }
   ngOnInit() {
+    this.chat.fetchFiles(this.room);
     if (this.room.kind === 'group' || this.room.kind === 'channel') {
       this.tabs.unshift('اعضا');
       this.tab = this.tabs[0];
     }
   }
   get files() {
-    return this.room.messages
-      .flatMap((m) => m.attachments || [])
+    const files = this.room.messages.flatMap((m) => m.attachments || []);
+    const all = new Map([...(this.room.files || []).slice().reverse(), ...files].map((f) => [f.url, f]));
+    return [...all.values()]
       .filter((file) => {
         const kind = fileType(file.type);
         return this.tab === (kind === 'file' ? 'فایل‌ها' : kind === 'audio' ? 'صدا' : 'رسانه');

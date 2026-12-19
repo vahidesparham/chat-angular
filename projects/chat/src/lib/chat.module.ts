@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ModuleWithProviders, NgModule } from '@angular/core';
 import { GtalkChatComponent } from './chat.component';
+import { GtalkChatNotificationsComponent } from './notifications';
 import { GTALK_CHAT_CONFIG, GtalkChatConfig } from './chat.models';
 import { SidebarComponent } from './sidebar';
 import { ThreadComponent } from './thread';
@@ -22,6 +23,7 @@ import { EmojiComponent, TextComponent, PickerComponent } from './emoji';
   imports: [CommonModule, FormsModule],
   declarations: [
     GtalkChatComponent,
+    GtalkChatNotificationsComponent,
     SidebarComponent,
     ThreadComponent,
     DetailsComponent,
@@ -37,7 +39,7 @@ import { EmojiComponent, TextComponent, PickerComponent } from './emoji';
     TextComponent,
     PickerComponent,
   ],
-  exports: [GtalkChatComponent],
+  exports: [GtalkChatComponent, GtalkChatNotificationsComponent],
 })
 export class GtalkChatModule {
   static forRoot(config: GtalkChatConfig = {}): ModuleWithProviders<GtalkChatModule> {

@@ -1,5 +1,6 @@
 import {
   AfterViewInit,
+  ChangeDetectorRef,
   Component,
   ElementRef,
   EventEmitter,
@@ -27,9 +28,12 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
   size = sizeLabel;
   brief = brief;
   mention = '';
+  sending = false;
+  private destroyed = false;
   private observer?: ResizeObserver;
   constructor(
     public chat: GtalkChatService,
+    private cd: ChangeDetectorRef,
     private root: ElementRef<HTMLElement>
   ) {}
   ngOnInit() {
@@ -65,10 +69,12 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
   input(event: Event) {
     const node = event.target as HTMLTextAreaElement;
     this.draft.text = node.value;
+    this.chat.typing(this.room, !!node.value.trim());
     this.mention = /(?:^|\s)(@[^@\s]*)$/u.exec(node.value.slice(0, node.selectionStart))?.[1] || '';
     this.resize();
   }
   insert(text: string, mention = false) {
+    if (this.sending) return;
     const field = this.field.nativeElement;
     const start = Math.max(0, field.selectionStart - (mention ? this.mention.length : 0));
     if (field.value.length - (field.selectionEnd - start) + text.length > 5000) return;
@@ -81,16 +87,19 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
     field.focus({ preventScroll: true });
   }
   reply(m: ChatMessage) {
+    if (this.sending) return;
     this.cancelMode();
     this.draft.replyTo = m.id;
     this.field.nativeElement.focus();
   }
   edit(m: ChatMessage) {
+    if (this.sending) return;
     this.editing = m;
     this.draft = { text: m.text };
     this.refocus();
   }
   cancelMode() {
+    if (this.sending && !this.editing) return;
     if (this.editing) {
       this.editing = undefined;
       this.draft = this.chat.draft(this.room);
@@ -120,34 +129,45 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
       }
     }
   }
-  send() {
-    if (this.draft.text.length > 5000 || (!this.draft.text.trim() && !this.files.length)) return;
-    this.popup = undefined;
-    this.mention = '';
-    if (this.editing) {
-      this.chat.edit(this.room, this.editing, this.draft.text);
-      this.cancelMode();
-      return;
-    }
-    if (
-      !this.chat.send(
-        this.room,
-        this.draft.text,
-        this.files.map((f) => f.file),
-        this.draft.replyTo
+  async send() {
+    if (this.sending || this.draft.text.length > 5000 || (!this.draft.text.trim() && !this.files.length)) return;
+    this.sending = true;
+    try {
+      this.popup = undefined;
+      this.mention = '';
+      if (this.editing) {
+        if ((await this.chat.edit(this.room, this.editing, this.draft.text)) && !this.destroyed) this.cancelMode();
+        return;
+      }
+      if (
+        !(await this.chat.send(
+          this.room,
+          this.draft.text,
+          this.files.map((f) => f.file),
+          this.draft.replyTo
+        ))
       )
-    )
-      return;
-    this.draft.text = '';
-    this.draft.replyTo = undefined;
-    this.resetFiles();
-    this.refocus();
-    this.sent.emit();
+        return;
+      this.draft.text = '';
+      this.draft.replyTo = undefined;
+      if (this.destroyed) return;
+      this.sending = false;
+      this.resetFiles();
+      this.refocus();
+      this.sent.emit();
+    } finally {
+      this.sending = false;
+      if (!this.destroyed) this.cd.markForCheck();
+    }
   }
   addFiles(files: FileList | File[] | null) {
     this.popup = undefined;
-    if (!files || this.editing || this.room.readOnly) return;
+    if (!files || this.sending || this.editing || this.room.readOnly) return;
     for (const file of Array.from(files)) {
+      if (this.chat.onlineMode && (!file.size || file.size > 25 * 1024 * 1024)) {
+        this.chat.notify('فایل نباید خالی یا بزرگ‌تر از ۲۵ مگابایت باشد.');
+        continue;
+      }
       if (this.files.length >= 10) {
         this.chat.notify('حداکثر ۱۰ پیوست در هر پیام');
         break;
@@ -162,9 +182,11 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
     }
   }
   remove(i: number) {
+    if (this.sending) return;
     URL.revokeObjectURL(this.files.splice(i, 1)[0].url);
   }
   resetFiles() {
+    if (this.sending && !this.destroyed) return;
     this.files.forEach((f) => URL.revokeObjectURL(f.url));
     this.files = [];
   }
@@ -177,6 +199,7 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
     else this.cancelMode();
   }
   ngOnDestroy() {
+    this.destroyed = true;
     this.observer?.disconnect();
     this.resetFiles();
   }

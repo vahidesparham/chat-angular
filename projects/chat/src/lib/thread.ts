@@ -1,5 +1,6 @@
 import {
   AfterViewInit,
+  ChangeDetectorRef,
   Component,
   ElementRef,
   EventEmitter,
@@ -27,6 +28,14 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
   menu = false;
   searching = false;
   query = '';
+  remoteResults: ChatMessage[] = [];
+  nextSearch?: string;
+  pending = false;
+  private debounce?: number;
+  private epoch = 0;
+  private destroyed = false;
+  private paging = false;
+  private forwardingNow = false;
   limit = 45;
   away = false;
   dragging = false;
@@ -52,7 +61,21 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
   private timer?: ReturnType<typeof setTimeout>;
   private frame = 0;
   private initialUnread?: string;
-  constructor(public chat: GtalkChatService) {}
+  constructor(
+    public chat: GtalkChatService,
+    private cd: ChangeDetectorRef
+  ) {}
+  ngDoCheck() {
+    if (this.room.loading || !this.chat.onlineMode) return;
+    if (this.room.focusMessage && this.scroller && !this.paging) {
+      const id = this.room.focusMessage;
+      this.room.focusMessage = undefined;
+      this.away = true;
+      queueMicrotask(() => {
+        if (!this.destroyed) void this.jump(id);
+      });
+    } else if (this.room.readPending) this.read();
+  }
   ngOnInit() {
     this.initialUnread = this.room.unread
       ? this.room.messages[this.room.messages.length - this.room.unread]?.id
@@ -62,31 +85,53 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
     const top = this.top.nativeElement;
     this.observer = new ResizeObserver(() => {
       top.parentElement?.style.setProperty('--thread-top-inset', top.offsetHeight + 'px');
-      if (!this.away) this.bottom();
+      if (!this.away && !this.paging && !this.room.newer && !this.room.focusMessage) this.bottom();
     });
     this.observer.observe(top);
     this.observer.observe(this.scroller.nativeElement.firstElementChild!);
-    this.bottom();
+    if (!this.room.focusMessage) this.bottom();
+    else this.cd.markForCheck();
   }
   get visible() {
-    return this.room.messages.slice(-this.limit);
+    return this.chat.onlineMode ? this.room.messages : this.room.messages.slice(-this.limit);
   }
   get pinned() {
     const messages = this.room.messages;
     for (let i = messages.length - 1; i >= 0; i--) {
       if (messages[i].pinned) return messages[i];
     }
-    return undefined;
+    return this.room.pinnedPreview;
   }
   get results() {
+    if (this.chat.onlineMode) return this.remoteResults;
     const q = normalize(this.query);
     return q ? this.room.messages.filter((m) => normalize(brief(m)).includes(q)).reverse() : [];
+  }
+  search(value: string) {
+    this.query = value;
+    if (!this.chat.onlineMode) return;
+    clearTimeout(this.debounce);
+    this.epoch++;
+    this.nextSearch = undefined;
+    this.remoteResults = [];
+    this.pending = value.trim().length >= 2;
+    if (this.pending) this.debounce = window.setTimeout(() => void this.loadResults(), 300);
+  }
+  async loadResults() {
+    const epoch = this.epoch;
+    this.pending = true;
+    const data = await this.chat.search(this.room, this.query.trim(), this.nextSearch);
+    if (this.destroyed || epoch !== this.epoch || !data) return;
+    this.remoteResults = [...this.remoteResults, ...data.items];
+    this.nextSearch = data.previous;
+    this.pending = false;
+    this.cd.markForCheck();
   }
   get targets() {
     return this.session.rooms.filter((r) => !r.readOnly && normalize(r.name).includes(normalize(this.destination)));
   }
   get unreadId() {
-    return this.room.unread && this.initialUnread;
+    return this.room.unread && (this.room.firstUnread || this.initialUnread);
   }
   get calls() {
     return this.room.kind === 'direct' && this.session.capabilities?.calls;
@@ -100,7 +145,16 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
   @HostListener('document:visibilitychange')
   @HostListener('window:focus')
   read() {
-    if (!this.away && !document.hidden && document.hasFocus() && !this.searching) this.chat.markRead(this.room);
+    if (
+      !this.away &&
+      !this.room.newer &&
+      !this.room.focusMessage &&
+      !this.paging &&
+      !document.hidden &&
+      document.hasFocus() &&
+      !this.searching
+    )
+      this.chat.markRead(this.room);
   }
   private afterPaint(fn: () => void) {
     cancelAnimationFrame(this.frame);
@@ -114,30 +168,74 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
       this.read();
     });
   }
+  async latest() {
+    if (this.paging) return;
+    this.paging = true;
+    if (this.room.newer) await this.chat.fetchPage(this.room, undefined, 'latest');
+    this.paging = false;
+    if (!this.destroyed && !this.room.newer) this.bottom();
+  }
   scroll() {
+    if (this.paging) return;
     const el = this.scroller.nativeElement;
-    this.away = el.scrollHeight - el.scrollTop - el.clientHeight > 45;
-    if (el.scrollTop < 52 && this.away && this.limit < this.room.messages.length) {
-      const height = el.scrollHeight;
-      this.limit += 40;
-      this.afterPaint(() => (el.scrollTop += el.scrollHeight - height));
-    }
+    const nearEnd = el.scrollHeight - el.scrollTop - el.clientHeight <= 45;
+    this.away = !nearEnd || !!this.room.newer;
+    if (
+      el.scrollTop < 52 &&
+      !nearEnd &&
+      ((!this.chat.onlineMode && this.limit < this.room.messages.length) || this.room.more)
+    )
+      void this.older();
+    else if (nearEnd && this.room.newer) void this.older('newer');
     this.read();
   }
-  jump(id: string) {
+  async older(direction: 'older' | 'newer' = 'older') {
+    if (this.paging) return;
+    this.paging = true;
+    const el = this.scroller.nativeElement;
+    const rect = el.getBoundingClientRect();
+    const rows = () => Array.from(el.querySelectorAll<HTMLElement>('[data-message-id]'));
+    const anchor = rows().find((row) => row.getBoundingClientRect().bottom > rect.top);
+    const y = anchor?.getBoundingClientRect().top;
+    if (this.chat.onlineMode) await this.chat.fetchPage(this.room, undefined, direction);
+    else this.limit += 40;
+    if (this.destroyed) return;
+    this.cd.markForCheck();
+    this.afterPaint(() => {
+      const row = anchor && rows().find((item) => item.dataset['messageId'] === anchor.dataset['messageId']);
+      if (row && y !== undefined) el.scrollTop += row.getBoundingClientRect().top - y;
+      this.paging = false;
+      this.cd.markForCheck();
+    });
+  }
+  async jump(id: string) {
+    if (this.paging) return;
     this.searching = false;
-    this.query = '';
+    this.search('');
+    if (!this.room.messages.some((m) => m.id === id)) await this.chat.fetchPage(this.room, id);
+    if (this.destroyed) return;
     const index = this.room.messages.findIndex((m) => m.id === id);
-    if (index < 0) return;
+    if (index < 0) {
+      if (!this.room.newer) this.bottom();
+      return;
+    }
     this.limit = Math.max(this.limit, this.room.messages.length - index + 5);
     this.away = true;
+    this.cd.markForCheck();
     this.afterPaint(() => {
       const rows = this.scroller.nativeElement.querySelectorAll<HTMLElement>('[data-message-id]');
       const target = Array.from(rows).find((el) => el.dataset['messageId'] === id);
       target?.scrollIntoView({ block: 'center', behavior: 'auto' });
+      const el = this.scroller.nativeElement;
+      this.away = !!this.room.newer || el.scrollHeight - el.scrollTop - el.clientHeight > 45;
+      this.read();
       this.highlighted = id;
+      this.cd.markForCheck();
       clearTimeout(this.timer);
-      this.timer = setTimeout(() => (this.highlighted = ''), 1500);
+      this.timer = setTimeout(() => {
+        this.highlighted = '';
+        this.cd.markForCheck();
+      }, 1500);
     });
   }
   openContext(event: MouseEvent, m: ChatMessage) {
@@ -159,8 +257,12 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
     this.destination = '';
     this.forwarding = m ? [m] : this.room.messages.filter((item) => this.selecting.has(item.id));
   }
-  forward(target: ChatRoom) {
-    this.chat.forward(this.room, this.forwarding, target);
+  async forward(target: ChatRoom) {
+    if (this.forwardingNow) return;
+    this.forwardingNow = true;
+    const ok = await this.chat.forward(this.room, this.forwarding, target);
+    this.forwardingNow = false;
+    if (!ok || this.destroyed) return;
     this.forwarding = [];
     this.selecting.clear();
     this.bottom();
@@ -201,13 +303,20 @@ export class ThreadComponent implements AfterViewInit, OnDestroy {
     } else if (this.selecting.size) this.selecting.clear();
     else if (this.searching) {
       this.searching = false;
-      this.query = '';
+      this.search('');
     } else return;
     event.stopPropagation();
   }
   ngOnDestroy() {
+    this.destroyed = true;
+    clearTimeout(this.debounce);
     cancelAnimationFrame(this.frame);
     clearTimeout(this.timer);
     this.observer?.disconnect();
+    this.scroller?.nativeElement.querySelectorAll<HTMLMediaElement>('audio,video').forEach((media) => {
+      media.pause();
+      media.removeAttribute('src');
+      media.load();
+    });
   }
 }

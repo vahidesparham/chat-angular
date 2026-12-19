@@ -1,4 +1,9 @@
-import { Injectable, OnDestroy } from '@angular/core';
+import { Inject, Injectable, NgZone, OnDestroy } from '@angular/core';
+import { GTALK_CHAT_CONFIG, GtalkChatConfig } from './chat.models';
+import { ChatNotificationState } from './chat.models';
+import { emptyInbox } from './live-inbox';
+import { LiveChat } from './live-chat';
+import { EmojiAssets } from './emoji';
 import { BehaviorSubject, Subject } from 'rxjs';
 import { ChatConnection, ChatMessage, ChatPerson, ChatRoom, ChatSession, Presence } from './chat.models';
 
@@ -13,13 +18,105 @@ export interface ChatView {
   unread: number;
 }
 
-/** One in-memory session per Angular injector. The host supplies the allowed rooms. */
+/** One chat session per Angular injector. The server authorizes every live operation. */
 @Injectable({ providedIn: 'root' })
 export class GtalkChatService implements OnDestroy {
+  constructor(
+    @Inject(GTALK_CHAT_CONFIG) private config: GtalkChatConfig,
+    private emoji: EmojiAssets,
+    private zone: NgZone
+  ) {}
+  private live?: LiveChat;
+  get onlineMode() {
+    return !!this.live;
+  }
+  /** Production hosts derive identity from their authenticated user. Context is only a selection hint. */
+  async connectLive(context: Record<string, string> = {}, initialRoomId?: string) {
+    this.disconnect('loading');
+    let client: LiveChat | undefined;
+    const active = () => !!client && client === this.live;
+    try {
+      client = new LiveChat(this.config.apiBaseUrl || '/api/chat', this.members, this.emoji, {
+        emit: () => {
+          if (active() && this.session) this.zone.run(() => this.emit());
+        },
+        connected: (ready) => {
+          if (active()) this.zone.run(() => this.emit({ ...this.view, connection: ready ? 'ready' : 'offline' }));
+        },
+        notice: (message) => {
+          if (active()) this.zone.run(() => this.notify(message));
+        },
+        inbox: (state) => {
+          if (active()) this.zone.run(() => this.inbox.next(state));
+        },
+        revoked: () => {
+          if (active()) this.zone.run(() => this.disconnect('offline'));
+        },
+        removed: () => {
+          if (active()) this.zone.run(() => this.closeConversation());
+        },
+        deleted: (room, id) => {
+          if (active() && this.drafts.get(room.id)?.replyTo === id) this.drafts.get(room.id)!.replyTo = undefined;
+        },
+      });
+      this.live = client;
+      const session = await client.start(context);
+      if (!active()) return false;
+      const room = session.rooms.find((r) => r.id === initialRoomId) || null;
+      this.zone.run(() => this.emit({ session, room, connection: 'loading', unread: 0 }));
+      if (active()) client.select(room || undefined);
+      return true;
+    } catch {
+      if (!client || active()) this.zone.run(() => this.disconnect('offline'));
+      return false;
+    }
+  }
+  typing(room: ChatRoom, active: boolean) {
+    this.live?.typing(room, active);
+  }
+  fetchFiles(room: ChatRoom, older = false) {
+    return this.allowed(room) ? this.live?.files(room, older) : undefined;
+  }
+  fetchMembers(room: ChatRoom) {
+    return this.allowed(room) ? this.live?.members(room, room.nextMember) : undefined;
+  }
+  fetchPage(room: ChatRoom, around?: string, direction?: 'older' | 'newer' | 'latest') {
+    return this.allowed(room) ? this.live?.page(room, around, direction) : undefined;
+  }
+  search(room: ChatRoom, term: string, cursor?: string) {
+    return this.allowed(room) ? this.live?.search(room, term, cursor) : undefined;
+  }
   private state = new BehaviorSubject<ChatView>({ connection: 'ended', session: null, room: null, unread: 0 });
   private drafts = new Map<string, Draft>();
   private resources = new Set<string>();
   private members = new Map<string, ChatPerson>();
+  private inbox = new BehaviorSubject<ChatNotificationState>(emptyInbox());
+  readonly notifications$ = this.inbox.asObservable();
+  refreshNotifications() {
+    return this.live?.inbox.refresh();
+  }
+  setNotificationsEnabled(enabled: boolean) {
+    return this.live?.inbox.setEnabled(enabled);
+  }
+  markNotificationRead(id: string) {
+    return this.live?.inbox.read(id);
+  }
+  openNotification(id: string) {
+    const item = this.inbox.value.items.find((n) => n.id === id);
+    if (!item || !this.live || !this.session) return false;
+    if (item.roomId) {
+      const room = this.session.rooms.find((r) => r.id === item.roomId);
+      if (!room) {
+        this.notify('گفت‌وگو در دسترس نیست.');
+        this.refreshNotifications();
+        return false;
+      }
+      room.focusMessage = item.messageId || undefined;
+      this.openConversation(room.id);
+    }
+    void this.markNotificationRead(id);
+    return true;
+  }
   private actions = new Subject<string>();
   readonly view$ = this.state.asObservable();
   readonly notices$ = this.actions.asObservable();
@@ -64,10 +161,13 @@ export class GtalkChatService implements OnDestroy {
     this.state.next({ session: null, room: null, connection: reason, unread: 0 });
   }
   private clear() {
+    this.live?.close();
+    this.live = undefined;
+    this.inbox.next(emptyInbox());
     this.resources.forEach((url) => URL.revokeObjectURL(url));
     this.resources.clear();
     this.drafts.clear();
-    this.members.clear();
+    this.members = new Map();
   }
   private emit(view = this.view) {
     const unread =
@@ -90,10 +190,13 @@ export class GtalkChatService implements OnDestroy {
     const room = this.session?.rooms.find((r) => r.id === id);
     if (!room) return false;
     this.emit({ ...this.view, room });
+    this.live?.select(room);
     return true;
   }
   closeConversation() {
+    if (!this.view.room) return;
     this.emit({ ...this.view, room: null });
+    this.live?.select();
   }
   openContact(memberId: string) {
     if (memberId === this.selfId || !this.members.has(memberId)) return false;
@@ -125,24 +228,28 @@ export class GtalkChatService implements OnDestroy {
     session.rooms.unshift(room);
     return this.openConversation(room.id);
   }
-  setPresence(status: Presence) {
+  setPresence(status: Presence): void {
     if (!this.session) return;
+    if (this.live) return void this.live.presence(status);
     this.session.self.presence = status;
     this.emit();
   }
-  archive(room: ChatRoom) {
+  archive(room: ChatRoom): void {
     if (!this.allowed(room)) return;
+    if (this.live) return void this.live.setting(room, 'visibility');
     room.archived = !room.archived;
     if (this.view.room === room) this.closeConversation();
     else this.emit();
   }
-  mute(room: ChatRoom) {
+  mute(room: ChatRoom): void {
     if (!this.allowed(room)) return;
+    if (this.live) return void this.live.setting(room, 'mute');
     room.muted = !room.muted;
     this.emit();
   }
-  markRead(room: ChatRoom) {
-    if (room !== this.view.room || !room.unread) return;
+  markRead(room: ChatRoom): void {
+    if (room !== this.view.room || (!room.unread && !room.readPending)) return;
+    if (this.live) return void this.live.read(room);
     room.unread = 0;
     this.emit();
   }
@@ -154,6 +261,7 @@ export class GtalkChatService implements OnDestroy {
   }
   send(room: ChatRoom, text: string, files: File[] = [], replyTo?: string) {
     if (!this.allowed(room) || room.readOnly || (!text.trim() && !files.length) || text.length > 5000) return;
+    if (this.live) return this.live.send(room, text, files, replyTo);
     const attachments = files.map((file) => {
       const url = URL.createObjectURL(file);
       this.resources.add(url);
@@ -172,6 +280,11 @@ export class GtalkChatService implements OnDestroy {
   }
   forward(source: ChatRoom, messages: ChatMessage[], destination: ChatRoom) {
     if (!this.allowed(source) || !this.allowed(destination) || destination.readOnly) return;
+    if (this.live)
+      return this.live.forward(source, messages, destination).then((ok) => {
+        if (ok && this.view.room === source && this.allowed(destination)) this.openConversation(destination.id);
+        return ok;
+      });
     for (const m of messages) {
       if (source.messages.includes(m))
         this.append(destination, {
@@ -181,6 +294,7 @@ export class GtalkChatService implements OnDestroy {
         });
     }
     this.openConversation(destination.id);
+    return true;
   }
   edit(room: ChatRoom, m: ChatMessage, text: string) {
     if (
@@ -192,13 +306,17 @@ export class GtalkChatService implements OnDestroy {
       text.trim() &&
       text.length <= 5000
     ) {
+      if (this.live) return this.live.action(room, m, 'edit', text);
       m.text = text.trim();
       m.edited = true;
       this.emit();
+      return true;
     }
+    return false;
   }
-  remove(room: ChatRoom, m: ChatMessage) {
+  remove(room: ChatRoom, m: ChatMessage): void {
     if (!this.allowed(room) || room.readOnly || m.sender !== this.selfId || !room.messages.includes(m)) return;
+    if (this.live) return void this.live.action(room, m, 'delete');
     room.messages.splice(room.messages.indexOf(m), 1);
     if (this.draft(room).replyTo === m.id) this.draft(room).replyTo = undefined;
     for (const f of m.attachments || []) {
@@ -212,8 +330,9 @@ export class GtalkChatService implements OnDestroy {
     }
     this.emit();
   }
-  react(room: ChatRoom, message: ChatMessage, emoji: string) {
+  react(room: ChatRoom, message: ChatMessage, emoji: string): void {
     if (!this.allowed(room) || !room.messages.includes(message)) return;
+    if (this.live) return void this.live.action(room, message, 'react', emoji);
     const reactions = (message.reactions ||= {});
     const users = reactions[emoji] || [];
     const self = this.selfId!;
@@ -222,7 +341,14 @@ export class GtalkChatService implements OnDestroy {
     message.reactions = { ...reactions };
     this.emit();
   }
-  pin(room: ChatRoom, message: ChatMessage) {
+  pin(room: ChatRoom, message: ChatMessage): void {
+    if (
+      this.live &&
+      this.allowed(room) &&
+      !room.readOnly &&
+      (room.messages.includes(message) || room.pinnedPreview === message)
+    )
+      return void this.live.action(room, message, 'pin');
     if (!this.allowed(room) || room.readOnly || !room.messages.includes(message)) return;
     message.pinned = !message.pinned;
     this.emit();
@@ -230,6 +356,7 @@ export class GtalkChatService implements OnDestroy {
   ngOnDestroy() {
     this.clear();
     this.state.complete();
+    this.inbox.complete();
     this.actions.complete();
   }
 }

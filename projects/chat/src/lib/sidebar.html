@@ -36,7 +36,7 @@
             <ng-container *ngIf="r.typing; else normal">{{r.typing}} در حال نوشتن است…</ng-container>
             <ng-template #normal>
               <ng-container *ngIf="chat.draft(r).text && active!==r;else latest"><b class="draftLabel">پیش‌نویس‌ </b>{{chat.draft(r).text}}</ng-container>
-              <ng-template #latest><ng-container *ngIf="last(r) as m">{{m.sender===session.self.id && r.kind!=='saved'?'شما: ':r.kind==='group' ? chat.name(m.sender)+'‌: ':''}}</ng-container><gt-text [links]="false" [text]="preview(r)"></gt-text></ng-template>
+              <ng-template #latest><ng-container *ngIf="last(r) as m">{{m.sender===session.self.id && r.kind!=='saved'?'شما: ':r.kind==='group' && m.sender ? chat.name(m.sender)+'‌: ':''}}</ng-container><gt-text [links]="false" [text]="preview(r)"></gt-text></ng-template>
             </ng-template>
           </span>
           <span class="unreadBadge" [class.mutedBadge]="r.muted" *ngIf="r.unread"><bdi>{{fa(r.unread)}}</bdi></span>
