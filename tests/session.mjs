@@ -74,7 +74,7 @@ globalThis.fetch = async (url, options) => {
   const post = JSON.parse(options.body || '{}');
   if (pathname === '/api/chat/connect') {
     me = post.user;
-    return send({ path: '/api/chat/' + me, organizationId: me });
+    return send({ path: '/api/chat/' + me, organizationId: me, websocket: me === 'socket' });
   }
   const route = pathname.replace(/^\/api\/chat\/[^/]+/, '');
   switch (route) {
@@ -281,6 +281,45 @@ try {
   const foreign = new GtalkChatService({ apiBaseUrl: 'https://other.invalid/chat' }, {}, { run: (fn) => fn() });
   assert(!await foreign.connectLive({ user: 'a' }));
   foreign.ngOnDestroy();
+  let socket;
+  const commands = [];
+  globalThis.WebSocket = class {
+    static OPEN = 1;
+    readyState = 1;
+    bufferedAmount = 0;
+    constructor(url) {
+      socket = this;
+      this.url = url;
+    }
+    send(data) { commands.push(JSON.parse(data)); }
+    receive(frame) { this.onmessage?.({ data: JSON.stringify(frame) }); }
+    close() { this.readyState = 3; }
+  };
+  assert(await chat.connectLive({ user: 'socket' }, 'room'));
+  assert.equal(socket.url, 'ws://localhost:4200/api/chat/socket/ws?roomId=room');
+  assert.equal(streams.size, 0);
+  socket.receive({ event: 'ready', data: {} });
+  chat.setPresence('busy');
+  chat.typing(chat.view.room, true);
+  assert.deepEqual(commands.map(c => c.action), ['presence', 'typing']);
+  assert.equal(commands[1].roomId, 'room');
+  assert(!('roomId' in commands[0]));
+  socket.receive({ id: commands[1].id, ok: true, data: { published: true } });
+  socket.receive({ id: commands[0].id, ok: true, data: { status: 'busy' } });
+  await wait(5);
+  assert.equal(chat.session.self.presence, 'busy');
+  const oldSocket = socket;
+  chat.closeConversation();
+  assert.equal(oldSocket.readyState, 3);
+  assert.equal(socket.url, 'ws://localhost:4200/api/chat/socket/ws');
+  socket.onclose({ code: 1006 });
+  assert.equal(stream().url, '/api/chat/socket/conversations/events');
+  stream().emit('ready');
+  oldSocket.receive({ event: 'revoked' });
+  assert.equal(chat.view.connection, 'ready');
+  chat.disconnect();
+  assert.equal(streams.size, 0);
+  assert(!failed);
   roomCount = 10000;
   assert(await chat.connectLive({ user: 'many' }));
   const Sidebar = GtalkChatModule.ɵmod.declarations.find(c => c.prototype.tabKey);

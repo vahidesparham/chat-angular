@@ -10,7 +10,7 @@ export const emptyInbox = (): ChatNotificationState => ({
   error: false,
 });
 
-/** Serialize reads with preference and receipt writes. SSE carries counts only. */
+/** Serialize reads with preference and receipt writes. The live stream carries counts only. */
 export class LiveInbox {
   private state = emptyInbox();
   private queue = Promise.resolve();

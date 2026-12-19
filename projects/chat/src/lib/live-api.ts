@@ -1,3 +1,5 @@
+import { ApiError, RoomSocket } from './live-socket';
+export { ApiError } from './live-socket';
 import { ChatRoom, Presence } from './chat.models';
 
 export interface FileInfo {
@@ -60,16 +62,6 @@ export interface Hits {
   results: { id: string; senderName: string; sentAt: string; snippet: string }[];
   previous?: string;
 }
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    code: string,
-    public retryAfter = 0
-  ) {
-    super(code);
-  }
-}
-
 export function segment(id: string) {
   if (typeof id !== 'string' || !/^[\w-][\w.-]{0,127}$/.test(id)) throw Error('Invalid chat identifier');
   return id;
@@ -81,6 +73,9 @@ export const postHeaders = { 'Content-Type': 'application/json', 'X-GTalk-Chat':
 export class LiveApi {
   private base: string;
   private path = '';
+  private socket?: RoomSocket;
+  private websocket = false;
+  private retrySocketAt = 0;
   private requests = new Set<AbortController>();
   closed = false;
   constructor(
@@ -94,7 +89,7 @@ export class LiveApi {
     this.base = base.pathname.replace(/\/$/, '');
   }
   async start(context: Record<string, string>) {
-    const { path, organizationId } = await this.request<{ path: string; organizationId: string }>(
+    const { path, organizationId, websocket } = await this.request<{ path: string; organizationId: string; websocket?: boolean }>(
       '/connect',
       context
     );
@@ -102,6 +97,7 @@ export class LiveApi {
         !/^[a-z0-9_-]+$/i.test(path.slice(this.base.length + 1)))
       throw Error('Invalid session path');
     this.path = path;
+    this.websocket = websocket === true;
     const me = await this.identity();
     if (me.organizationId !== organizationId || !me.userId) throw Error('Invalid chat scope');
     return me;
@@ -119,8 +115,29 @@ export class LiveApi {
     if (!path.startsWith('/') || path.startsWith('//') || path.includes('\\')) throw Error('Invalid chat path');
     return (this.path || this.base) + path;
   }
+  events(roomId: string | undefined, fallback: () => void) {
+    const query = roomId ? '?roomId=' + segment(roomId) : '';
+    this.socket?.close();
+    this.socket = undefined;
+    if (this.websocket && typeof WebSocket !== 'undefined' && Date.now() >= this.retrySocketAt) {
+      try {
+        const socket = new RoomSocket(this.url('/ws' + query), roomId, () => {
+          if (this.closed || socket !== this.socket) return;
+          this.retrySocketAt = Date.now() + 120000;
+          fallback();
+        });
+        this.socket = socket;
+        return socket;
+      } catch {
+        this.retrySocketAt = Date.now() + 120000;
+      }
+    }
+    return new EventSource(this.url('/conversations/events' + query));
+  }
   async request<T = unknown>(path: string, body?: object): Promise<T> {
     if (this.closed) throw Error('Closed');
+    const command = body && this.socket?.request<T>(path, body);
+    if (command) return command;
     const control = new AbortController();
     this.requests.add(control);
     const file = body instanceof File ? body : undefined;
@@ -167,6 +184,7 @@ export class LiveApi {
   close() {
     if (this.closed) return;
     this.closed = true;
+    this.socket?.close();
     for (const request of this.requests) request.abort();
     if (this.path)
       void fetch(this.url('/logout'), {

@@ -2,6 +2,7 @@
   "/api/chat": {
     "target": "http://127.0.0.1:4201",
     "changeOrigin": false,
+    "ws": true,
     "timeout": 360000,
     "proxyTimeout": 360000
   }

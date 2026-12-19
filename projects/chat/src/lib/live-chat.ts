@@ -1,3 +1,4 @@
+import { RoomSocket } from './live-socket';
 import { LiveInbox } from './live-inbox';
 import {
   ChatNotificationState,
@@ -48,7 +49,7 @@ export class LiveChat {
   private session!: ChatSession;
   private current?: ChatRoom;
   private history = new WeakMap<ChatRoom, History>();
-  private source?: EventSource;
+  private source?: EventSource | RoomSocket;
   private tabs?: BroadcastChannel;
   private watchdog?: number;
   private lastEvent = 0;
@@ -586,6 +587,7 @@ export class LiveChat {
         this.tabs?.postMessage('list');
       }
     } catch (e) {
+      if (this.current !== room) return;
       if (e instanceof ApiError && e.status === 409) this.scheduleRoom();
       else if (throttled(e)) {
         this.refreshAfter = Date.now() + delayFor(e.retryAfter);
@@ -704,9 +706,10 @@ export class LiveChat {
     this.source?.close();
     this.lastReady = 0;
     const room = this.current;
-    const source = (this.source = new EventSource(
-      this.api.url('/conversations/events' + (room ? '?roomId=' + encodeURIComponent(room.id) : ''))
-    ));
+    const source = this.api.events(room?.id, () => {
+      if (this.source === source && !this.api.closed) this.listen(true);
+    });
+    this.source = source;
     // The host sends a notification count every five seconds, even in a quiet room.
     // A suspended or half-open connection may never fire EventSource.onerror.
     clearTimeout(this.watchdog);
@@ -719,6 +722,14 @@ export class LiveChat {
     };
     this.watchdog = window.setTimeout(watch, 30000);
     const on = <T>(name: string, handler: (payload: T) => void) => {
+      if (source instanceof RoomSocket) {
+        source.on<T>(name, data => {
+          if (this.source !== source || this.api.closed) return;
+          this.lastEvent = Date.now();
+          handler(data);
+        });
+        return;
+      }
       source.addEventListener(name, (event: Event) => {
         if (this.source !== source || this.api.closed) return;
         let payload;
@@ -736,15 +747,13 @@ export class LiveChat {
       this.inbox.refresh();
       this.lastReady = Date.now();
       this.hooks.connected(true);
-      // Opening the room has already started a snapshot. Reconcile after
-      // reconnect or a slow handshake, without duplicating every initial read.
-      if (Date.now() - this.lastList > 3000) this.scheduleList();
+      // Reconcile changes between the initial HTTP snapshot and the live subscription.
+      if (recovering || Date.now() - this.lastList > 3000) this.scheduleList();
       if (recovering && room) {
         void this.members(room);
         void this.pins(room).catch(() => {});
       }
-      if (room && (recovering || (!this.info(room).loading && Date.now() - this.lastSync > 3000)))
-        this.scheduleRoom();
+      if (room) this.scheduleRoom();
     });
     on('revoked', () => this.hooks.revoked());
     on('reauth', this.retry);
@@ -808,7 +817,7 @@ export class LiveChat {
     });
     source.onerror = () => {
       if (this.source !== source) return;
-      // The API intentionally rotates healthy streams after 85–95 seconds.
+      // A long-lived stream can rotate during renewal. Recheck identity before resuming.
       if (this.lastReady && Date.now() - this.lastReady >= 80000 && navigator.onLine) {
         this.lastReady = 0;
         source.close();
