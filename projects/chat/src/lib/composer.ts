@@ -159,8 +159,9 @@ export class ComposerComponent implements AfterViewInit, OnDestroy {
     this.popup = undefined;
     if (!files || this.sending || this.editing || this.room.readOnly) return;
     for (const file of Array.from(files)) {
-      if (this.chat.onlineMode && (!file.size || file.size > 25 * 1024 * 1024)) {
-        this.chat.notify('فایل نباید خالی یا بزرگ‌تر از ۲۵ مگابایت باشد.');
+      const issue = this.chat.uploadIssue(file.size);
+      if (issue) {
+        this.chat.notify(issue);
         continue;
       }
       if (this.files.length >= 10) {

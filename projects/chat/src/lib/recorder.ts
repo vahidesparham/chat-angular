@@ -67,8 +67,17 @@ export class RecorderComponent implements OnDestroy {
       this.stream = stream;
       const recorder = (this.recorder = new MediaRecorder(stream));
       const chunks: Blob[] = [];
+      let bytes = 0;
       recorder.ondataavailable = (e) => {
-        if (e.data.size) chunks.push(e.data);
+        if (id !== this.generation || !e.data.size) return;
+        bytes += e.data.size;
+        const issue = this.chat.uploadIssue(bytes);
+        if (issue) {
+          this.cancel();
+          this.chat.notify(issue);
+          return;
+        }
+        chunks.push(e.data);
       };
       recorder.onstop = () => {
         if (id !== this.generation) return;
@@ -85,7 +94,7 @@ export class RecorderComponent implements OnDestroy {
           this.chat.notify('ضبط متوقف شد.');
         }
       };
-      recorder.start();
+      recorder.start(1000);
       this.status = this.video ? 'در حال ضبط ویدیو' : 'در حال ضبط صدا';
       this.seconds = 0;
       this.cd.markForCheck();

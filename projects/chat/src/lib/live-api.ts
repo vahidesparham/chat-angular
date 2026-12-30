@@ -143,7 +143,7 @@ export class LiveApi {
     const file = body instanceof File ? body : undefined;
     const timer = setTimeout(
       () => control.abort(),
-      file || path.endsWith('/forward') ? 180000 : path.includes('/uploads/') ? 55000 : 25000
+      file ? 300000 : path.endsWith('/forward') ? 180000 : path.includes('/uploads/') ? 55000 : 25000
     );
     try {
       const result = await fetch(this.url(path), {

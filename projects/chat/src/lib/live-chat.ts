@@ -46,6 +46,7 @@ const retryable = (e: unknown) => !(e instanceof ApiError) || e.status >= 500 ||
 /** All state here belongs to exactly one server session. Never reuse across host users. */
 export class LiveChat {
   private api: LiveApi;
+  private maxUploadBytes?: number;
   private session!: ChatSession;
   private current?: ChatRoom;
   private history = new WeakMap<ChatRoom, History>();
@@ -168,7 +169,8 @@ export class LiveChat {
     }
     this.listing = true;
     try {
-      const data = await this.api.request<{ conversations: Conversation[] }>('/conversations');
+      const data = await this.api.request<{ conversations: Conversation[]; maxUploadBytes: number }>('/conversations');
+      if (Number.isSafeInteger(data.maxUploadBytes) && data.maxUploadBytes > 0) this.maxUploadBytes = data.maxUploadBytes;
       this.lastList = Date.now();
       const old = this.rooms;
       const next = new Map<string, ChatRoom>();
@@ -891,7 +893,23 @@ export class LiveChat {
     this.keys.set(intent, value);
     return value;
   }
+  uploadIssue(bytes: number) {
+    if (!bytes) return 'فایل خالی قابل ارسال نیست.';
+    const limit = this.maxUploadBytes;
+    if (!limit || bytes <= limit) return;
+    const size = limit % 1048576 === 0
+      ? (limit / 1048576).toLocaleString('fa-IR') + ' مگابایت'
+      : limit.toLocaleString('fa-IR') + ' بایت';
+    return 'حداکثر حجم هر پیوست ' + size + ' است.';
+  }
   send(room: ChatRoom, text: string, files: File[], replyToId?: string) {
+    for (const file of files) {
+      const issue = !this.uploads.has(file) && this.uploadIssue(file.size);
+      if (issue) {
+        this.hooks.notice(issue);
+        return Promise.resolve(false);
+      }
+    }
     return this.perform(async () => {
       this.typing(room, false);
       text = this.encode(room, text);

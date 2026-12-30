@@ -31,6 +31,9 @@ export class GtalkChatService implements OnDestroy {
   get onlineMode() {
     return !!this.live;
   }
+  uploadIssue(bytes: number) {
+    return this.live?.uploadIssue(bytes);
+  }
   /** Production hosts derive identity from their authenticated user. Context is only a selection hint. */
   async connectLive(context: Record<string, string> = {}, initialRoomId?: string | ChatTarget) {
     this.disconnect('loading');

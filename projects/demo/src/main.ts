@@ -14,7 +14,7 @@ interface Profile {
   template: `
     <div class="demo" [class.night]="theme==='dark'">
       <header>
-        <span class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="1.8"><rect x="2" y="5" width="14" height="14" rx="4" fill="white"/><path d="M17 10l5-3v10l-5-3z" fill="white"/><path d="M6 12l2 2 4-4" stroke="#2864df"/></svg></span>
+        <img class="logo" src="assets/gtalk.svg" alt="جی‌تاک" width="30" height="30">
         <b>گفت‌وگوها</b><span *ngIf="unread" class="count">{{unread.toLocaleString('fa-IR')}}</span>
         <span class="hint" role="status" [class.online]="status==='ready'">{{status==='ready'?'متصل':status==='loading'?'در حال اتصال…':status==='offline'?'ارتباط قطع است':'قطع شده'}}</span>
         <select #org aria-label="تغییر سازمان نمونه" (change)="switchTo(org.value)" *ngIf="profile">
@@ -39,8 +39,7 @@ interface Profile {
     .night{background:#151e2f;color:#e0e7f2;color-scheme:dark}
     main{min-width:0;min-height:0}
     header{display:flex;align-items:center;gap:12px;padding:0 20px;height:53px;font-size:13px;border-bottom:1px solid #879aba35}
-    .logo{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#2760df}
-    .logo svg{width:20px}
+    .logo{flex:none;border-radius:9px}
     .count{display:grid;place-items:center;flex:none;min-width:20px;height:20px;border-radius:20px;background:#3269d6;color:white;font-size:11px}
     .hint{font-size:11px;opacity:.72;padding-inline-start:12px;border-inline-start:1px solid #879aba55}
     button,select{font:inherit;font-size:12px;color:inherit;background:transparent;border:1px solid #879aba55;border-radius:9px;height:32px;cursor:pointer}

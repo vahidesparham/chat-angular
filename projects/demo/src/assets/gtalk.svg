@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 1254 1254">
+  <title>GTalk</title>
+  <defs>
+    <linearGradient id="indigo" x1="0%" y1="0%" x2="95%" y2="104%">
+      <stop stop-color="#4079f2"/>
+      <stop offset=".22" stop-color="#346cea"/>
+      <stop offset=".5" stop-color="#2760df"/>
+      <stop offset=".76" stop-color="#2258d0"/>
+      <stop offset="1" stop-color="#1d50c2"/>
+    </linearGradient>
+  </defs>
+  <rect rx="351" width="1254" height="1254" fill="url(#indigo)"/>
+  <path id="chat" fill="#FFF" d="M530 299.5C655 299.5 765 371 809 475C815 491 805 508.5 787 508.5H713Q700 508.5 694 498C662 444 598 412 532 412C411 412 312.5 506 312.5 625C312.5 738 401 828 513 828C605 828 678 762 699 677H499C486 677 476 667 476 654L477 596C477 580 490 567.5 506 567.5H790C802 567.5 811.5 577 811.5 589V662C811.5 805 675 937 513 937C458 937 407 921 364 896.5L266 950.5C249 960 230 946 236 926L271.5 814C228 764 203.5 697 203.5 625C203.5 445 350 299.5 530 299.5Z"/>
+  <path id="video" fill="#29F7C1" d="M839 565Q839 537 864 524L1015 449C1043 435 1071 454 1071 482L1072 771C1072 801 1043 818 1016 805L866 734Q839 721 839 692Z"/>
+</svg>
